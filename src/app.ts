@@ -68,7 +68,7 @@ export function bootstrap(): void {
     range: 'auto',
     kbBase: 48,
     kbVelocity: 0.8,
-    rackOpen: true,
+    rackOpen: false,
     drawerOpen: window.innerWidth >= 1280,
     voice: 'zergling',
     edition: 'remastered',
@@ -76,6 +76,8 @@ export function bootstrap(): void {
     ...saved,
     sound: sanitizeSettings(saved.sound),
   };
+  // 앱을 열 때는 사운드 패널을 항상 닫아 둡니다(예전에 열어 둔 상태가 저장돼 있어도 마찬가지).
+  prefs.rackOpen = false;
   if (!VOICES[prefs.voice]?.available) prefs.voice = 'zergling';
   if (!EDITIONS[prefs.edition]) prefs.edition = 'remastered';
   let saveTimer = 0;
