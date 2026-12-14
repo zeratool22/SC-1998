@@ -209,4 +209,4 @@ Claude(Anthropic)의 도움을 받아 만든 비공식 팬 프로젝트, 스타�
 
 - **게임 음성** (`public/samples/`의 `.wav`): StarCraft 게임 데이터에서 추출한 파일입니다. 권리는 Blizzard Entertainment에 있으며, 이 저장소의 라이선스로 재사용이나 재배포 권리를 부여하지 않습니다.
 - **데모 곡 MIDI** (`public/demo/`의 `.mid`): 원곡·편곡·MIDI 제작자에게 권리가 있습니다. 출처는 `public/demo/README.md`에 있습니다.
-- **Cinzel 글꼴**: 별도 패키지 `@fontsource-variable/cinzel`로 설치되며 SIL Open Font License 1.1을 따릅니다.
+- **글꼴**: Pretendard(`@fontsource-variable/pretendard`)와 Cinzel(`@fontsource-variable/cinzel`)은 별도 패키지로 설치되며 SIL Open Font License 1.1을 따릅니다.
