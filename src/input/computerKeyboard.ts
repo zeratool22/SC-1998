@@ -1,0 +1,124 @@
+/**
+ * 컴퓨터 키보드 → 피아노 입력.
+ * 물리 키 위치(event.code)를 쓰므로 한글 입력 상태에서도 그대로 연주됩니다.
+ *
+ *  아랫줄: Z S X D C V G B H N J M , L . ; /   → 기준 옥타브 C ~ 다음 옥타브 E
+ *  윗줄:   Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P [ = ]  → 한 옥타브 위 C ~ G
+ */
+const LOWER = ['KeyZ', 'KeyS', 'KeyX', 'KeyD', 'KeyC', 'KeyV', 'KeyG', 'KeyB', 'KeyH', 'KeyN', 'KeyJ', 'KeyM', 'Comma', 'KeyL', 'Period', 'Semicolon', 'Slash'];
+const UPPER = ['KeyQ', 'Digit2', 'KeyW', 'Digit3', 'KeyE', 'KeyR', 'Digit5', 'KeyT', 'Digit6', 'KeyY', 'Digit7', 'KeyU', 'KeyI', 'Digit9', 'KeyO', 'Digit0', 'KeyP', 'BracketLeft', 'Equal', 'BracketRight'];
+
+const OFFSETS = new Map<string, number>();
+LOWER.forEach((c, i) => OFFSETS.set(c, i));
+UPPER.forEach((c, i) => OFFSETS.set(c, 12 + i));
+
+const SYMBOLS: Record<string, string> = { Comma: ',', Period: '.', Semicolon: ';', Slash: '/', BracketLeft: '[', BracketRight: ']', Equal: '=' };
+export const codeLabel = (code: string): string => SYMBOLS[code] ?? code.replace(/^Key|^Digit/, '');
+
+export interface ComputerKeyboardHandlers {
+  noteOn(key: string, midi: number, velocity: number): void;
+  noteOff(key: string): void;
+  sustain(on: boolean): void;
+  togglePlay(): void;
+  panic(): void;
+  changed(): void;
+}
+
+function isInteractive(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false;
+  if (t.isContentEditable) return true;
+  return ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) && (t as HTMLInputElement).type !== 'range';
+}
+
+export class ComputerKeyboard {
+  /** 아랫줄 Z 에 해당하는 MIDI 음 (기본 C3) */
+  base = 48;
+  velocity = 0.8;
+  enabled = true;
+  private down = new Set<string>();
+
+  constructor(private readonly h: ComputerKeyboardHandlers) {}
+
+  attach(): void {
+    window.addEventListener('keydown', this.onDown);
+    window.addEventListener('keyup', this.onUp);
+    window.addEventListener('blur', this.releaseAll);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.releaseAll();
+    });
+  }
+
+  /** 건반에 표시할 키 라벨 (윗줄 우선) */
+  labels(): Map<number, string> {
+    const map = new Map<number, string>();
+    LOWER.forEach((c, i) => map.set(this.base + i, codeLabel(c)));
+    UPPER.forEach((c, i) => map.set(this.base + 12 + i, codeLabel(c)));
+    return map;
+  }
+
+  shiftOctave(dir: number): void {
+    this.base = Math.min(84, Math.max(12, this.base + dir * 12));
+    this.h.changed();
+  }
+
+  setVelocity(v: number): void {
+    this.velocity = Math.min(1, Math.max(0.1, Math.round(v * 100) / 100));
+    this.h.changed();
+  }
+
+  releaseAll = (): void => {
+    for (const code of this.down) this.h.noteOff(`kb:${code}`);
+    this.down.clear();
+    this.h.sustain(false);
+  };
+
+  private onDown = (e: KeyboardEvent): void => {
+    if (!this.enabled || isInteractive(e.target)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const code = e.code;
+    switch (code) {
+      case 'Space':
+        e.preventDefault();
+        if (!e.repeat) this.h.sustain(true);
+        return;
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        e.preventDefault();
+        if (!e.repeat) this.shiftOctave(code === 'ArrowLeft' ? -1 : 1);
+        return;
+      case 'ArrowUp':
+      case 'ArrowDown':
+        e.preventDefault();
+        this.setVelocity(this.velocity + (code === 'ArrowUp' ? 0.05 : -0.05));
+        return;
+      case 'Enter':
+        if (e.target instanceof HTMLButtonElement) return;
+        e.preventDefault();
+        if (!e.repeat) this.h.togglePlay();
+        return;
+      case 'Escape':
+        this.h.panic();
+        return;
+    }
+    const off = OFFSETS.get(code);
+    if (off === undefined) return;
+    e.preventDefault();
+    if (e.repeat || this.down.has(code)) return;
+    const midi = this.base + off;
+    if (midi > 127) return;
+    if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+    this.down.add(code);
+    this.h.noteOn(`kb:${code}`, midi, this.velocity);
+  };
+
+  private onUp = (e: KeyboardEvent): void => {
+    if (e.code === 'Space') {
+      if (!isInteractive(e.target)) e.preventDefault();
+      this.h.sustain(false);
+      return;
+    }
+    if (!this.down.has(e.code)) return;
+    this.down.delete(e.code);
+    this.h.noteOff(`kb:${e.code}`);
+  };
+}

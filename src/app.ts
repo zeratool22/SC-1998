@@ -1,0 +1,1134 @@
+import { DspClient } from './audio/dsp/client';
+import { AudioEngine } from './audio/engine';
+import { renderToWav, type RenderNote } from './audio/render';
+import { SampleBank, type SampleInfo, type SampleSourceKind } from './audio/sampleBank';
+import { DEFAULT_SETTINGS, roomDecaySeconds, sanitizeSettings, TIMBRE_PRESERVE, TIME_LOCK, type SoundSettings, type TimeLockMode } from './audio/settings';
+import { EDITION_ORDER, EDITIONS, VOICE_ORDER, VOICES, type SampleEdition, type VoiceDef, type VoiceId } from './audio/voices';
+import type { BitDepth } from './audio/wav';
+import { ComputerKeyboard } from './input/computerKeyboard';
+import { DEMO_SONGS, demoIndexOf, loadDemoSong, type DemoSong } from './midi/demo';
+import { parseMidi, songFromMidi } from './midi/parser';
+import { MidiPlayer } from './midi/player';
+import { instrumentFamily, type Song } from './midi/song';
+import { writeMidi } from './midi/writer';
+import { Recorder, songFromTake, type Take } from './recorder';
+import { loadJSON, loadTakes, saveJSON, saveTakes } from './storage';
+import { rgba } from './ui/color';
+import { icons, unitGlyph } from './ui/icons';
+import { HAND_COLORS, isHandSplit, noteColor, THEME } from './ui/theme';
+import { autoRange, KEY_RANGES, KeyLayout } from './ui/keyLayout';
+import { PianoKeyboard } from './ui/keyboard';
+import { Knob } from './ui/knob';
+import { LevelMeter } from './ui/meter';
+import { downloadBlob, drawWaveform, openModal, safeFileName, toast } from './ui/overlay';
+import { Visualizer } from './ui/visualizer';
+import { clamp, formatPitch, formatTime, noteName } from './util/notes';
+
+interface Prefs {
+  sound: SoundSettings;
+  range: string;
+  kbBase: number;
+  kbVelocity: number;
+  rackOpen: boolean;
+  drawerOpen: boolean;
+  voice: VoiceId;
+  /** 원본 음성 판: 리마스터 / 1998 */
+  edition: SampleEdition;
+  loop: boolean;
+}
+
+interface RawSample {
+  channels: Float32Array[];
+  name: string;
+  source: SampleSourceKind;
+  edition?: SampleEdition;
+  /** 미리 분석해 둔 기준음 (있으면 자동 감지보다 우선) */
+  root?: number;
+}
+
+type ProgressFn = (p: number, label: string) => void;
+
+const SPEEDS = [0.25, 0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 2];
+const SOURCE_LABEL: Record<SampleSourceKind, string> = { synth: '내장 합성음', bundled: '원본 게임 음성' };
+
+function $<T extends HTMLElement = HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`#${id} 요소가 없습니다`);
+  return el as T;
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const channelsOf = (b: AudioBuffer) => Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i).slice());
+
+export function bootstrap(): void {
+  /* ───────────── 상태 ───────────── */
+  const saved = loadJSON<Partial<Prefs>>('prefs', {});
+  const prefs: Prefs = {
+    range: 'auto',
+    kbBase: 48,
+    kbVelocity: 0.8,
+    rackOpen: true,
+    drawerOpen: window.innerWidth >= 1280,
+    voice: 'zergling',
+    edition: 'remastered',
+    loop: false,
+    ...saved,
+    sound: sanitizeSettings(saved.sound),
+  };
+  if (!VOICES[prefs.voice]?.available) prefs.voice = 'zergling';
+  if (!EDITIONS[prefs.edition]) prefs.edition = 'remastered';
+  let saveTimer = 0;
+  const persist = () => {
+    clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => saveJSON('prefs', prefs), 250);
+  };
+
+  const engine = new AudioEngine(prefs.sound);
+  prefs.sound = engine.settings;
+  const S = engine.settings;
+  const dsp = new DspClient();
+  const player = new MidiPlayer(engine);
+  player.loop = prefs.loop;
+  const recorder = new Recorder(engine);
+  let takes = loadTakes();
+  let voice: VoiceDef = VOICES[prefs.voice];
+  let bank: SampleBank | null = null;
+  let bankToken = 0;
+  let started = false;
+  let pedalLatched = false;
+
+  const app = $('app');
+  const stage = $('stage');
+  const keyboardEl = $('keyboard');
+  const drawer = $('drawer');
+  const midiInput = $<HTMLInputElement>('midiInput');
+
+  /* ───────────── 아이콘 주입 ───────────── */
+  const setIcon = (id: string, html: string) => ($(id).innerHTML = html);
+  setIcon('rackToggle', icons.sliders());
+  setIcon('libraryToggle', icons.library());
+  setIcon('helpBtn', icons.help());
+  setIcon('drawerClose', icons.close(16));
+  setIcon('auditionBtn', icons.play(13));
+  setIcon('demoBtn', `${icons.play(14)}<span>데모 곡 재생</span>`);
+  setIcon('openMidiBtn', `${icons.midi(16)}<span>MIDI 파일 열기</span>`);
+  setIcon('dropzoneIcon', icons.upload(22));
+  setIcon('songExportBtn', `${icons.download(14)}<span>WAV 로 렌더링</span>`);
+  setIcon('takesEmptyIcon', icons.mic(26));
+  setIcon('dropIcon', icons.upload(30));
+  setIcon('tpStart', icons.toStart(16));
+  setIcon('tpStop', icons.stop(13));
+  setIcon('tpLoop', icons.loop(16));
+  setIcon('startBtn', `${icons.play(16)}<span>시작하기</span>`);
+  for (const id of ['speedDown', 'songTrDown', 'octDown', 'velDown']) setIcon(id, icons.minus(12));
+  for (const id of ['speedUp', 'songTrUp', 'octUp', 'velUp']) setIcon(id, icons.plus(12));
+  $('recBtn').title = '연주 녹음 시작 / 정지';
+
+  /* ───────────── 건반 · 시각화 ───────────── */
+  const layout = new KeyLayout();
+  const keyboard = new PianoKeyboard(keyboardEl, layout, {
+    onNoteOn: (key, midi, vel) => {
+      if (ready()) engine.noteOn(key, midi, vel, 'mouse');
+    },
+    onNoteOff: (key) => engine.noteOff(key),
+  });
+
+  const viz = new Visualizer($<HTMLCanvasElement>('viz'), layout, {
+    get song() {
+      return player.song;
+    },
+    time: () => (player.playing ? player.currentTime() - engine.outputLatency * player.speed : player.currentTime()),
+    get playing() {
+      return player.playing;
+    },
+    get transpose() {
+      return player.transpose;
+    },
+    get muted() {
+      return player.muted;
+    },
+  });
+  viz.onSongKeys = (keys) => keyboard.setSongKeys(keys);
+  const meter = new LevelMeter($<HTMLCanvasElement>('meter'));
+
+  const ready = () => started && !!engine.bank;
+
+  const ckb = new ComputerKeyboard({
+    noteOn: (key, midi, vel) => {
+      if (ready()) engine.noteOn(key, midi, vel, 'keyboard');
+    },
+    noteOff: (key) => engine.noteOff(key),
+    sustain: (on) => engine.setSustain(on || pedalLatched),
+    togglePlay: () => togglePlay(),
+    panic: () => {
+      keyboard.releasePointers();
+      pedalLatched = false;
+      engine.panic();
+    },
+    changed: () => {
+      prefs.kbBase = ckb.base;
+      prefs.kbVelocity = ckb.velocity;
+      persist();
+      renderKbInfo();
+      keyboard.setLabels(ckb.labels());
+    },
+  });
+  ckb.base = prefs.kbBase;
+  ckb.velocity = prefs.kbVelocity;
+  ckb.attach();
+
+  const liveIds = new Map<string, number>();
+  engine.onNote((e) => {
+    if (e.source === 'song') return;
+    if (e.type === 'on') {
+      keyboard.press(e.midi, viz.liveColor(e.midi));
+      liveIds.set(e.key, viz.liveOn(e.midi));
+      hideEmpty();
+    } else {
+      keyboard.release(e.midi);
+      const id = liveIds.get(e.key);
+      if (id !== undefined) viz.liveOff(id);
+      liveIds.delete(e.key);
+    }
+  });
+  engine.onPedal((on) => $('pedalInd').classList.toggle('is-on', on));
+
+  /* ───────────── 건반 범위 · 리사이즈 ───────────── */
+  const rangeSelect = $<HTMLSelectElement>('rangeSelect');
+  rangeSelect.innerHTML =
+    `<option value="auto">자동</option>` + KEY_RANGES.map((r) => `<option value="${r.id}">${r.label}</option>`).join('');
+  rangeSelect.value = prefs.range;
+  let currentRange = '';
+  const applyRange = (force = false) => {
+    const width = keyboardEl.clientWidth;
+    const r = prefs.range === 'auto' ? autoRange(width) : (KEY_RANGES.find((x) => x.id === prefs.range) ?? KEY_RANGES[0]);
+    if (force || r.id !== currentRange) {
+      currentRange = r.id;
+      layout.setRange(r.low, r.high);
+      layout.update(width);
+      keyboard.build();
+      keyboard.setLabels(ckb.labels());
+    } else {
+      layout.update(width);
+    }
+    keyboardEl.classList.toggle('is-dense', layout.whiteW < 21);
+    viz.resize();
+  };
+  rangeSelect.addEventListener('change', () => {
+    prefs.range = rangeSelect.value;
+    persist();
+    applyRange(true);
+    rangeSelect.blur();
+  });
+  const ro = new ResizeObserver(() => {
+    applyRange();
+    meter.resize();
+    drawTimelineMap();
+    drawWave();
+  });
+  ro.observe(keyboardEl);
+  ro.observe(stage);
+
+  /* ───────────── 테마 · 보이스 ───────────── */
+  function applyTheme(): void {
+    $('voiceChipGlyph').innerHTML = unitGlyph[voice.race];
+    $('voiceChipName').textContent = voice.name;
+    drawWave();
+  }
+
+  function renderVoiceCards(): void {
+    const wrap = $('voiceCards');
+    wrap.innerHTML = '';
+    for (const id of VOICE_ORDER) {
+      const v = VOICES[id];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `voice-card${v.id === voice.id ? ' is-active' : ''}${v.available ? '' : ' is-locked'}`;
+      b.setAttribute('aria-pressed', String(v.id === voice.id));
+      b.title = v.available ? `${v.nameKo} 죽음 음성` : `${v.nameKo} 음성은 다음 업데이트에서 추가됩니다`;
+      b.innerHTML = `
+        <span class="vc-medal"><span class="vc-glyph">${unitGlyph[v.race]}</span>${v.available ? '' : `<span class="vc-lock">${icons.lock(10)}</span>`}</span>
+        <span class="vc-name">${v.name}</span>
+        <span class="vc-ko">${v.available ? `${v.nameKo} · ${v.raceKo}` : `${v.nameKo} · 준비 중`}</span>`;
+      b.addEventListener('click', () => {
+        if (!v.available) {
+          toast(`${v.nameKo}(${v.name}) 죽음 음성은 다음 업데이트에서 추가될 예정입니다.`);
+          return;
+        }
+        if (v.id !== voice.id) void switchVoice(v.id);
+      });
+      wrap.append(b);
+    }
+  }
+
+  async function switchVoice(id: VoiceId): Promise<void> {
+    voice = VOICES[id];
+    prefs.voice = id;
+    persist();
+    applyTheme();
+    renderVoiceCards();
+    if (!started) return;
+    await reloadVoice('음성 불러오는 중…');
+  }
+
+  async function reloadVoice(label: string): Promise<void> {
+    if (!started) {
+      renderSampleControls();
+      return;
+    }
+    setSampleBusy(label);
+    try {
+      await loadVoice((_, l) => setSampleBusy(l));
+    } catch (err) {
+      toast(`음성을 불러오지 못했습니다: ${errMsg(err)}`, { kind: 'error' });
+    } finally {
+      setSampleBusy(null);
+    }
+  }
+
+  const drawWave = () => drawWaveform($<HTMLCanvasElement>('waveThumb'), bank?.channels ?? null, THEME.gold, THEME.cyan);
+
+  function setSampleBusy(text: string | null): void {
+    $('sampleBusy').classList.toggle('is-on', !!text);
+    if (text) $('sampleBusyText').textContent = text;
+  }
+
+  function setStatus(state: 'idle' | 'loading' | 'ready' | 'error' | 'render', text: string): void {
+    $('statusPill').dataset.state = state;
+    $('statusText').textContent = text;
+  }
+  const readyStatus = () => setStatus('ready', `준비됨 · ${((engine.ctx?.sampleRate ?? 48000) / 1000).toFixed(1)} kHz`);
+
+  function renderSampleInfo(): void {
+    if (!bank) return;
+    const info = bank.info;
+    const src = SOURCE_LABEL[info.source];
+    $('voiceChipSrc').textContent = src;
+    $('voiceChip').classList.toggle('is-synth', info.source === 'synth');
+    const pitch =
+      info.rootSource === 'detected' && info.pitch
+        ? `${formatPitch(info.root)} <em>${Math.round(info.pitch.confidence * 100)}%</em>`
+        : info.rootSource === 'preset'
+          ? `${formatPitch(info.root)} <em title="잡음이 많은 음성이라 직접 분석한 값">분석값</em>`
+          : `${noteName(Math.round(info.root))} <em>감지 실패</em>`;
+    $('sampleMeta').innerHTML = `
+      <div class="sm-name" title="${esc(info.fileName)}">${esc(info.fileName)}</div>
+      <div class="sm-grid">
+        <span>출처</span><b>${src}</b>
+        <span>길이</span><b>${info.duration.toFixed(2)}s</b>
+        <span>기준음</span><b>${pitch}</b>
+      </div>`;
+    renderSampleControls();
+    drawWave();
+  }
+
+  /** 판 선택(리마스터 / 1998) 상태 */
+  const editionSeg = $('editionSeg');
+  function renderSampleControls(): void {
+    editionSeg.hidden = !EDITION_ORDER.some((e) => voice.bundled[e]);
+    editionSeg.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+      const e = b.dataset.value as SampleEdition;
+      b.hidden = !voice.bundled[e];
+      b.classList.toggle('is-active', e === prefs.edition);
+      b.setAttribute('aria-checked', String(e === prefs.edition));
+    });
+  }
+  editionSeg.innerHTML = EDITION_ORDER.map(
+    (e) => `<button type="button" role="radio" data-value="${e}" title="${esc(EDITIONS[e].title)}">${EDITIONS[e].label}</button>`,
+  ).join('');
+  editionSeg.addEventListener('click', (ev) => {
+    const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-value]');
+    if (!b) return;
+    const e = b.dataset.value as SampleEdition;
+    if (e === prefs.edition && bank?.info.edition === e) return;
+    prefs.edition = e;
+    persist();
+    void reloadVoice(`${EDITIONS[e].label} 음성 불러오는 중…`);
+  });
+  renderSampleControls();
+
+  /* ───────────── 샘플 로딩 ───────────── */
+  /** 함께 들어 있는 원본 음성. 고른 판이 없으면 다른 판을 씁니다. */
+  async function fetchBundled(def: VoiceDef, ctx: AudioContext): Promise<RawSample | null> {
+    const order = [prefs.edition, ...EDITION_ORDER.filter((e) => e !== prefs.edition)];
+    for (const edition of order) {
+      const entry = def.bundled[edition];
+      if (!entry) continue;
+      try {
+        const res = await fetch(`${import.meta.env.BASE_URL}${entry.file}`);
+        if (!res.ok || (res.headers.get('content-type') ?? '').includes('text/html')) continue;
+        const decoded = await ctx.decodeAudioData(await res.arrayBuffer());
+        return {
+          channels: channelsOf(decoded),
+          name: `${def.nameKo} 죽음 음성 · ${EDITIONS[edition].label}`,
+          source: 'bundled',
+          edition,
+          root: entry.root,
+        };
+      } catch {
+        /* 다음 판 시도 */
+      }
+    }
+    return null;
+  }
+
+  async function buildBank(def: VoiceDef, raw: RawSample, progress: ProgressFn): Promise<SampleBank> {
+    const sr = engine.ctx!.sampleRate;
+    progress(0.2, '샘플 분석 중 · 음높이 감지');
+    const prep = await dsp.prepare(raw.channels, sr);
+    const info: SampleInfo = {
+      voiceId: def.id,
+      source: raw.source,
+      fileName: raw.name,
+      edition: raw.edition,
+      duration: prep.channels[0].length / sr,
+      root: raw.root ?? prep.pitch?.midi ?? def.defaultRoot,
+      rootSource: raw.root !== undefined ? 'preset' : prep.pitch ? 'detected' : 'fallback',
+      pitch: prep.pitch,
+    };
+    progress(0.3, '건반별 사운드 뱅크 생성 중');
+    return SampleBank.build(dsp, info, prep.channels, sr, zoneOptions(), (p) =>
+      progress(0.3 + p * 0.7, `건반별 사운드 뱅크 생성 중 · ${Math.round(p * 100)}%`),
+    );
+  }
+
+  function installBank(nb: SampleBank): void {
+    bank = nb;
+    engine.setBank(nb);
+    renderSampleInfo();
+    readyStatus();
+  }
+
+  async function loadVoice(progress: ProgressFn): Promise<void> {
+    const ctx = engine.ctx!;
+    const def = voice;
+    const token = ++bankToken;
+    progress(0.04, '샘플을 찾는 중…');
+    let raw = await fetchBundled(def, ctx);
+    if (!raw && def.synth) {
+      progress(0.12, '내장 음성 합성 중…');
+      const r = await dsp.synth(def.synth, ctx.sampleRate);
+      raw = { channels: r.channels, name: '내장 합성음 · Synth-ling', source: 'synth' };
+    }
+    if (!raw) throw new Error(`${def.nameKo} 샘플이 없습니다`);
+    const nb = await buildBank(def, raw, progress);
+    if (token === bankToken) installBank(nb);
+  }
+
+  const zoneOptions = () => ({ timeLock: TIME_LOCK[S.timeLock], timbre: TIMBRE_PRESERVE });
+
+  async function rebuildBank(): Promise<void> {
+    if (!bank) return;
+    const token = ++bankToken;
+    setSampleBusy('사운드 뱅크 재생성 중…');
+    try {
+      const nb = await bank.rebuild(dsp, zoneOptions(), (p) => setSampleBusy(`사운드 뱅크 재생성 중 · ${Math.round(p * 100)}%`));
+      if (token === bankToken) installBank(nb);
+    } catch (err) {
+      toast(`사운드 뱅크 생성 실패: ${errMsg(err)}`, { kind: 'error' });
+    } finally {
+      if (token === bankToken) setSampleBusy(null);
+    }
+  }
+
+  $('auditionBtn').addEventListener('click', () => {
+    if (!ready() || !bank) return;
+    engine.scheduleNote(bank.info.root - S.transpose, 0.9, engine.now + 0.01, bank.info.duration, 'mouse');
+  });
+
+  /* ───────────── 사운드 설정 노브 ───────────── */
+  const update = (partial: Partial<SoundSettings>) => {
+    engine.updateSettings(partial);
+    persist();
+  };
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const signed = (v: number, unit = '') => `${v > 0 ? '+' : ''}${v}${unit}`;
+  const knobs = {
+    transpose: new Knob({ label: 'Transpose', title: '전체 조옮김(반음)', min: -24, max: 24, step: 1, value: S.transpose, defaultValue: 0, bipolar: true, format: (v) => signed(v, ' st'), onInput: (v) => update({ transpose: v }) }),
+    release: new Knob({
+      label: 'Release',
+      title: '건반을 뗀 뒤 소리가 사라지는 시간',
+      min: 0.02,
+      max: 3,
+      value: S.release,
+      defaultValue: DEFAULT_SETTINGS.release,
+      map: (u) => 0.02 + 2.98 * u * u,
+      unmap: (v) => Math.sqrt(Math.max(0, v - 0.02) / 2.98),
+      format: (v) => (v < 1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(2)}s`),
+      onInput: (v) => update({ release: v }),
+    }),
+    tone: new Knob({ label: 'Tone', title: '음색: 어둡게 ↔ 밝게', min: -1, max: 1, value: S.tone, defaultValue: 0, bipolar: true, format: (v) => signed(Math.round(v * 100)), onInput: (v) => update({ tone: v }) }),
+    reverb: new Knob({ label: 'Reverb', title: '잔향 양', min: 0, max: 1, value: S.reverb, defaultValue: DEFAULT_SETTINGS.reverb, format: pct, onInput: (v) => update({ reverb: v }) }),
+    room: new Knob({ label: 'Room', title: '공간 크기(잔향 시간)', min: 0, max: 1, value: S.roomSize, defaultValue: DEFAULT_SETTINGS.roomSize, format: (v) => `${roomDecaySeconds(v).toFixed(1)}s`, onInput: (v) => update({ roomSize: v }) }),
+    width: new Knob({ label: 'Width', title: '스테레오 폭 (저음 ← → 고음)', min: 0, max: 1, value: S.width, defaultValue: DEFAULT_SETTINGS.width, format: pct, onInput: (v) => update({ width: v }) }),
+    volume: new Knob({
+      label: 'Volume',
+      title: '마스터 볼륨',
+      min: 0,
+      max: 1,
+      value: S.volume,
+      defaultValue: DEFAULT_SETTINGS.volume,
+      format: (v) => (v < 0.01 ? '−∞' : `${(20 * Math.log10(v * v * 1.25)).toFixed(1)}dB`),
+      onInput: (v) => update({ volume: v }),
+    }),
+  };
+  $('knobsDyn').append(knobs.transpose.el, knobs.release.el, knobs.tone.el);
+  $('knobsSpace').append(knobs.reverb.el, knobs.room.el, knobs.width.el, knobs.volume.el);
+
+  const bindToggle = (id: string, key: 'oneShot' | 'velocityTone') => {
+    const el = $<HTMLInputElement>(id);
+    el.checked = S[key];
+    el.addEventListener('change', () => update({ [key]: el.checked }));
+  };
+  bindToggle('oneShotToggle', 'oneShot');
+  bindToggle('velToneToggle', 'velocityTone');
+
+  const seg = $('timeLockSeg');
+  const SEG_HINT: Record<TimeLockMode, string> = {
+    hybrid: '자연스러운 절충 — 음역이 바뀌어도 길이 변화가 완만함',
+    natural: '모든 음을 원본과 같은 길이로 (타임 스트레치)',
+  };
+  const renderSeg = () => {
+    seg.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+      const on = b.dataset.value === S.timeLock;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    $('timeLockHint').textContent = SEG_HINT[S.timeLock];
+  };
+  seg.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+    const mode = b?.dataset.value as TimeLockMode | undefined;
+    if (!mode || mode === S.timeLock) return;
+    update({ timeLock: mode });
+    renderSeg();
+    void rebuildBank();
+  });
+
+  /* ───────────── 패널 토글 ───────────── */
+  const applyPanels = () => {
+    app.classList.toggle('rack-collapsed', !prefs.rackOpen);
+    $('rackToggle').classList.toggle('is-active', prefs.rackOpen);
+    drawer.classList.toggle('is-open', prefs.drawerOpen);
+    $('libraryToggle').classList.toggle('is-active', prefs.drawerOpen);
+  };
+  const toggleRack = () => {
+    prefs.rackOpen = !prefs.rackOpen;
+    persist();
+    applyPanels();
+  };
+  $('rackToggle').addEventListener('click', toggleRack);
+  $('voiceChip').addEventListener('click', toggleRack);
+
+  function openDrawer(tab?: 'midi' | 'takes'): void {
+    prefs.drawerOpen = true;
+    persist();
+    applyPanels();
+    if (tab) selectTab(tab);
+  }
+  function selectTab(tab: 'midi' | 'takes'): void {
+    drawer.querySelectorAll<HTMLElement>('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.tab === tab));
+    drawer.querySelectorAll<HTMLElement>('.drawer-body').forEach((p) => (p.hidden = p.dataset.pane !== tab));
+  }
+  $('libraryToggle').addEventListener('click', () => {
+    prefs.drawerOpen = !prefs.drawerOpen;
+    persist();
+    applyPanels();
+  });
+  $('drawerClose').addEventListener('click', () => {
+    prefs.drawerOpen = false;
+    persist();
+    applyPanels();
+  });
+  drawer.querySelectorAll<HTMLElement>('.tab').forEach((t) => t.addEventListener('click', () => selectTab(t.dataset.tab as 'midi' | 'takes')));
+
+  /* ───────────── MIDI 재생 ───────────── */
+  const hideEmpty = () => $('stageEmpty').classList.add('is-hidden');
+
+  function setSong(song: Song): void {
+    player.load(song);
+    $('stageSong').hidden = false;
+    $('stageSongKind').textContent = { file: 'MIDI', demo: 'DEMO', take: 'TAKE' }[song.source];
+    $('stageSongName').textContent = song.name;
+    hideEmpty();
+    renderSongCard();
+    drawTimelineMap();
+  }
+
+  function closeSong(): void {
+    player.unload();
+    $('stageSong').hidden = true;
+    renderSongCard();
+    drawTimelineMap();
+  }
+
+  /** 데모 곡을 불러와 무대에 올립니다. 실패하면 알림만 띄우고 false */
+  async function openDemo(demo: DemoSong = DEMO_SONGS[0]): Promise<boolean> {
+    try {
+      setSong(await loadDemoSong(demo));
+      return true;
+    } catch (err) {
+      toast(`데모 곡을 불러올 수 없습니다: ${errMsg(err)}`, { kind: 'error' });
+      return false;
+    }
+  }
+
+  function playDemo(demo: DemoSong = DEMO_SONGS[0]): void {
+    void openDemo(demo).then((ok) => ok && player.play());
+  }
+
+  // 데모 곡이 끝나면 다음 데모 곡을 이어서 재생 (반복 재생이 켜져 있으면 플레이어가 같은 곡을 반복)
+  player.onEnd = () => {
+    const i = demoIndexOf(player.song);
+    const next = i >= 0 ? DEMO_SONGS[i + 1] : undefined;
+    if (next) playDemo(next);
+  };
+
+  function togglePlay(): void {
+    if (!started) return;
+    if (player.song) player.toggle();
+    else playDemo();
+  }
+
+  async function importMidi(file: File): Promise<void> {
+    try {
+      const song = songFromMidi(parseMidi(await file.arrayBuffer()), file.name);
+      setSong(song);
+      openDrawer('midi');
+      const drums = song.tracks.some((t) => t.isDrum);
+      toast(`'${song.name}' · ${song.notes.length.toLocaleString()}음${drums ? ' · 드럼 트랙은 음소거됨' : ''}`, {
+        kind: 'success',
+        action: started ? { label: '재생', onClick: () => player.play() } : undefined,
+      });
+    } catch (err) {
+      toast(`MIDI 파일을 읽을 수 없습니다: ${errMsg(err)}`, { kind: 'error' });
+    }
+  }
+
+  function renderSongCard(): void {
+    const song = player.song;
+    $('songCard').hidden = !song;
+    $('dropzone').classList.toggle('is-compact', !!song);
+    $('trackLabel').hidden = !song;
+    renderDemoLinks();
+    if (song) {
+      const di = demoIndexOf(song);
+      $('songKind').textContent =
+        di >= 0 && DEMO_SONGS.length > 1
+          ? `데모 곡 ${di + 1}/${DEMO_SONGS.length}`
+          : { file: 'MIDI 파일', demo: '데모 곡', take: '녹음 테이크' }[song.source];
+      $('songTitle').textContent = song.name;
+      $('songStats').innerHTML = [
+        `<span>${formatTime(song.duration)}</span>`,
+        `<span>${song.notes.length.toLocaleString()}음</span>`,
+        `<span>${song.tracks.length}트랙</span>`,
+        `<span>♩ ${song.bpm}</span>`,
+      ].join('');
+    }
+    renderTracks();
+  }
+
+  /** 곡이 없으면 데모 곡 전부, 데모 곡을 여는 중이면 나머지 데모 곡을 보여 줌 */
+  function renderDemoLinks(): void {
+    const wrap = $('demoLinks');
+    const song = player.song;
+    const current = demoIndexOf(song);
+    wrap.hidden = !!song && current < 0;
+    wrap.innerHTML = '';
+    DEMO_SONGS.forEach((d, i) => {
+      if (i === current) return;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'demo-link';
+      const label = DEMO_SONGS.length > 1 ? `데모 곡 ${i + 1}` : '데모 곡';
+      b.innerHTML = `${icons.sparkle(14)}<span>${label} · ${esc(d.shortTitle)}</span>`;
+      b.addEventListener('click', () => void openDemo(d));
+      wrap.append(b);
+    });
+  }
+
+  function renderTracks(): void {
+    const list = $('trackList');
+    list.innerHTML = '';
+    const song = player.song;
+    if (!song) return;
+    const handSplit = isHandSplit(song);
+    for (const t of song.tracks) {
+      const muted = player.muted.has(t.index);
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `track${muted ? ' is-muted' : ''}`;
+      const dot = handSplit && !t.isDrum ? `background:linear-gradient(90deg, ${HAND_COLORS.left} 50%, ${HAND_COLORS.right} 50%)` : `background:${t.color}`;
+      row.innerHTML = `
+        <span class="track-dot" style="${dot}"></span>
+        <span class="track-main"><span class="track-name">${esc(t.name)}</span><span class="track-meta">${instrumentFamily(t.program, t.isDrum)} · ${t.noteCount.toLocaleString()}음</span></span>
+        <span class="track-eye">${muted ? icons.eyeOff(15) : icons.eye(15)}</span>`;
+      row.title = muted ? '클릭해서 소리 켜기' : '클릭해서 음소거';
+      row.addEventListener('click', () => player.setMuted(t.index, !muted));
+      list.append(row);
+    }
+  }
+
+  function drawTimelineMap(): void {
+    const c = $<HTMLCanvasElement>('timelineMap');
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const r = c.getBoundingClientRect();
+    c.width = Math.max(1, Math.round(r.width * dpr));
+    c.height = Math.max(1, Math.round(r.height * dpr));
+    const g = c.getContext('2d')!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, r.width, r.height);
+    const song = player.song;
+    if (!song || !song.notes.length) return;
+    let lo = 127;
+    let hi = 0;
+    for (const n of song.notes) {
+      lo = Math.min(lo, n.midi);
+      hi = Math.max(hi, n.midi);
+    }
+    const span = Math.max(12, hi - lo);
+    const dur = Math.max(0.001, song.duration);
+    const split = isHandSplit(song);
+    for (const n of song.notes) {
+      if (player.muted.has(n.track)) continue;
+      const x = (n.time / dur) * r.width;
+      const y = r.height - 4 - ((n.midi - lo) / span) * (r.height - 8);
+      g.fillStyle = rgba(noteColor(song, n, split), 0.5);
+      g.fillRect(x, y, Math.max(1, (n.duration / dur) * r.width), 1.4);
+    }
+  }
+
+  function renderTransport(): void {
+    const play = $('tpPlay');
+    play.innerHTML = player.playing ? icons.pause(17) : icons.play(17);
+    play.classList.toggle('is-playing', player.playing);
+    play.setAttribute('aria-label', player.playing ? '일시정지' : '재생');
+    $('tpDur').textContent = formatTime(player.duration);
+    $('speedVal').textContent = `${Math.round(player.speed * 100)}%`;
+    $('songTrVal').textContent = signed(player.transpose);
+    $('tpLoop').classList.toggle('is-on', player.loop);
+    $('transport').classList.toggle('has-song', !!player.song);
+  }
+
+  let lastMuteKey = '';
+  player.onChange = () => {
+    renderTransport();
+    const muteKey = [...player.muted].sort().join(',');
+    if (muteKey !== lastMuteKey) {
+      lastMuteKey = muteKey;
+      renderTracks();
+      drawTimelineMap();
+    }
+  };
+
+  $('tpPlay').addEventListener('click', () => togglePlay());
+  $('tpStop').addEventListener('click', () => player.stop());
+  $('tpStart').addEventListener('click', () => player.seek(0));
+  $('tpLoop').addEventListener('click', () => {
+    player.loop = !player.loop;
+    prefs.loop = player.loop;
+    persist();
+    renderTransport();
+  });
+  const stepSpeed = (dir: number) => {
+    let i = SPEEDS.findIndex((s) => Math.abs(s - player.speed) < 1e-6);
+    if (i < 0) i = SPEEDS.indexOf(1);
+    player.setSpeed(SPEEDS[clamp(i + dir, 0, SPEEDS.length - 1)]);
+  };
+  $('speedDown').addEventListener('click', () => stepSpeed(-1));
+  $('speedUp').addEventListener('click', () => stepSpeed(1));
+  const stepSongTr = (d: number) => {
+    player.transpose = clamp(player.transpose + d, -24, 24);
+    renderTransport();
+  };
+  $('songTrDown').addEventListener('click', () => stepSongTr(-1));
+  $('songTrUp').addEventListener('click', () => stepSongTr(1));
+
+  const timeline = $('timeline');
+  let scrubbing = false;
+  const scrub = (e: PointerEvent) => {
+    const r = timeline.getBoundingClientRect();
+    player.seek(clamp((e.clientX - r.left) / r.width, 0, 1) * player.duration);
+  };
+  timeline.addEventListener('pointerdown', (e) => {
+    if (!player.song) return;
+    scrubbing = true;
+    timeline.setPointerCapture(e.pointerId);
+    scrub(e);
+  });
+  timeline.addEventListener('pointermove', (e) => {
+    if (scrubbing) scrub(e);
+  });
+  const endScrub = () => (scrubbing = false);
+  timeline.addEventListener('pointerup', endScrub);
+  timeline.addEventListener('pointercancel', endScrub);
+
+  /* 컴퓨터 키보드 정보 */
+  function renderKbInfo(): void {
+    $('octVal').textContent = noteName(ckb.base);
+    $('velVal').textContent = String(Math.round(ckb.velocity * 127));
+  }
+  $('octDown').addEventListener('click', () => ckb.shiftOctave(-1));
+  $('octUp').addEventListener('click', () => ckb.shiftOctave(1));
+  $('velDown').addEventListener('click', () => ckb.setVelocity(ckb.velocity - 0.05));
+  $('velUp').addEventListener('click', () => ckb.setVelocity(ckb.velocity + 0.05));
+  $('pedalInd').addEventListener('click', () => {
+    pedalLatched = !pedalLatched;
+    engine.setSustain(pedalLatched);
+    $('pedalInd').classList.toggle('is-latched', pedalLatched);
+  });
+
+  /* MIDI 열기 */
+  const openMidiPicker = () => midiInput.click();
+  $('dropzone').addEventListener('click', openMidiPicker);
+  $('openMidiBtn').addEventListener('click', openMidiPicker);
+  midiInput.addEventListener('change', () => {
+    const f = midiInput.files?.[0];
+    midiInput.value = '';
+    if (f) void importMidi(f);
+  });
+  $('demoBtn').addEventListener('click', () => playDemo());
+  $('songCloseBtn').addEventListener('click', closeSong);
+  $('songExportBtn').addEventListener('click', () => {
+    const song = player.song;
+    if (!song) return;
+    const notes = song.notes
+      .filter((n) => !player.muted.has(n.track))
+      .map((n) => ({ ...n, midi: n.midi + player.transpose }));
+    openExport(song.name, notes, `SC-1998_${voice.name}_${song.name}`);
+  });
+
+  /* ───────────── 녹음 ───────────── */
+  const recBtn = $('recBtn');
+  const nextTakeNumber = () => takes.reduce((m, t) => Math.max(m, Number(/(\d+)$/.exec(t.name)?.[1] ?? 0)), 0) + 1;
+
+  function toggleRecord(): void {
+    if (!started) {
+      toast('먼저 「시작하기」를 눌러 주세요.');
+      return;
+    }
+    if (!recorder.recording) {
+      recorder.start();
+      recBtn.classList.add('is-recording');
+      app.classList.add('is-recording');
+      $('recTime').textContent = '0:00';
+      toast('녹음 중 — 연주를 마치면 REC 를 다시 누르세요.');
+      return;
+    }
+    const take = recorder.stop(`테이크 ${nextTakeNumber()}`, voice.id);
+    recBtn.classList.remove('is-recording');
+    app.classList.remove('is-recording');
+    if (!take) {
+      toast('녹음된 음이 없어 테이크를 만들지 않았습니다.');
+      return;
+    }
+    takes.unshift(take);
+    saveTakes(takes);
+    renderTakes();
+    openDrawer('takes');
+    toast(`${take.name} 저장 · ${formatTime(take.duration)} · ${take.notes.length}음`, {
+      kind: 'success',
+      duration: 5000,
+      action: { label: 'WAV 저장', onClick: () => exportTakeWav(take) },
+    });
+  }
+  recBtn.addEventListener('click', toggleRecord);
+
+  const exportTakeWav = (t: Take) => openExport(t.name, t.notes, `SC-1998_${VOICES[t.voiceId]?.name ?? voice.name}_${t.name}`);
+
+  function renderTakes(): void {
+    const badge = $('takesBadge');
+    badge.textContent = String(takes.length);
+    badge.hidden = takes.length === 0;
+    $('takesEmpty').hidden = takes.length > 0;
+    const list = $('takeList');
+    list.innerHTML = '';
+    for (const t of takes) {
+      const row = document.createElement('div');
+      row.className = 'take';
+      const when = new Date(t.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      row.innerHTML = `
+        <button class="take-play" type="button" title="재생 · 시각화" aria-label="재생">${icons.play(13)}</button>
+        <div class="take-main">
+          <div class="take-name">${esc(t.name)}</div>
+          <div class="take-meta">${formatTime(t.duration)} · ${t.notes.length}음 · ${when}</div>
+        </div>
+        <div class="take-actions">
+          <button type="button" class="chip-btn" data-act="wav" title="WAV 로 내보내기">WAV</button>
+          <button type="button" class="chip-btn" data-act="mid" title="MIDI 로 내보내기">MIDI</button>
+          <button type="button" class="icon-btn icon-btn-sm" data-act="del" title="삭제" aria-label="삭제">${icons.trash(14)}</button>
+        </div>`;
+      row.querySelector('.take-play')!.addEventListener('click', () => {
+        if (!started) return;
+        setSong(songFromTake(t));
+        player.play();
+      });
+      row.querySelector('[data-act=wav]')!.addEventListener('click', () => exportTakeWav(t));
+      row.querySelector('[data-act=mid]')!.addEventListener('click', () => {
+        downloadBlob(writeMidi(t.notes, { name: `SC-1998 ${t.name}` }), `${safeFileName(`SC-1998_${t.name}`)}.mid`, 'audio/midi');
+        toast(`${t.name} 을(를) MIDI 로 저장했습니다.`, { kind: 'success' });
+      });
+      row.querySelector('[data-act=del]')!.addEventListener('click', () => {
+        openModal({
+          title: '테이크 삭제',
+          body: `<p class="modal-text">'<b>${esc(t.name)}</b>' 을(를) 삭제할까요? 삭제하면 되돌릴 수 없습니다.</p>`,
+          actions: [
+            { label: '취소', kind: 'ghost' },
+            {
+              label: '삭제',
+              kind: 'primary',
+              onClick: () => {
+                takes = takes.filter((x) => x.id !== t.id);
+                saveTakes(takes);
+                renderTakes();
+              },
+            },
+          ],
+        });
+      });
+      list.append(row);
+    }
+  }
+
+  /* ───────────── WAV 내보내기 ───────────── */
+  function openExport(title: string, notes: RenderNote[], baseName: string): void {
+    const b = bank;
+    if (!started || !b) {
+      toast('사운드가 아직 준비되지 않았습니다. 「시작하기」를 눌러 주세요.');
+      return;
+    }
+    if (!notes.length) {
+      toast('내보낼 음이 없습니다. 트랙이 모두 음소거되었는지 확인하세요.');
+      return;
+    }
+    let depth: BitDepth = 16;
+    const dur = notes.reduce((m, n) => Math.max(m, n.time + n.duration), 0);
+    const body = document.createElement('div');
+    body.className = 'export';
+    body.innerHTML = `
+      <div class="export-summary">
+        <span>대상</span><b>${esc(title)}</b>
+        <span>길이</span><b>약 ${formatTime(dur + 1.5)}</b>
+        <span>음</span><b>${notes.length.toLocaleString()}개</b>
+        <span>음성</span><b>${voice.nameKo} · ${SOURCE_LABEL[b.info.source]}</b>
+        <span>형식</span><b>WAV · ${(b.sampleRate / 1000).toFixed(1)} kHz · 스테레오</b>
+      </div>
+      <div class="field">
+        <div class="field-label">비트 심도</div>
+        <div class="segmented" data-role="depth">
+          <button type="button" data-value="16" class="is-active">16-bit · 디더링</button>
+          <button type="button" data-value="24">24-bit</button>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" data-role="norm" checked /><span>피크 노멀라이즈 (−1 dBFS)</span></label>
+      <p class="export-note">현재 사운드 설정(피치 방식 · 리버브 · 톤 등)으로 오프라인 렌더링합니다. 실시간 재생과 같은 소리를 끊김 없이 얻을 수 있어요.</p>
+      <div class="export-progress" hidden><div class="progress"><span></span></div><div class="export-status">렌더링 준비 중…</div></div>`;
+    const depthSeg = body.querySelector<HTMLElement>('[data-role=depth]')!;
+    depthSeg.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+      if (!btn) return;
+      depth = Number(btn.dataset.value) as BitDepth;
+      depthSeg.querySelectorAll('button').forEach((x) => x.classList.toggle('is-active', x === btn));
+    });
+    const modal = openModal({
+      title: 'WAV 내보내기',
+      body,
+      actions: [
+        { label: '취소', kind: 'ghost' },
+        {
+          label: '렌더링 & 다운로드',
+          kind: 'primary',
+          onClick: async () => {
+            const normalize = body.querySelector<HTMLInputElement>('[data-role=norm]')!.checked;
+            const prog = body.querySelector<HTMLElement>('.export-progress')!;
+            const bar = prog.querySelector<HTMLElement>('.progress span')!;
+            const status = prog.querySelector<HTMLElement>('.export-status')!;
+            prog.hidden = false;
+            modal.setBusy(true);
+            setStatus('render', '렌더링 중');
+            try {
+              const t0 = performance.now();
+              const { wav } = await renderToWav(notes, b, { ...engine.settings }, {
+                sampleRate: b.sampleRate,
+                bitDepth: depth,
+                normalize,
+                onProgress: (p) => {
+                  bar.style.width = `${Math.round(p * 100)}%`;
+                  status.textContent = `렌더링 중 · ${Math.round(p * 100)}%`;
+                },
+              });
+              downloadBlob(wav, `${safeFileName(baseName)}.wav`, 'audio/wav');
+              toast(`WAV 저장 완료 · ${(wav.byteLength / 1048576).toFixed(1)} MB · ${((performance.now() - t0) / 1000).toFixed(1)}초`, { kind: 'success' });
+            } catch (err) {
+              toast(`렌더링 실패: ${errMsg(err)}`, { kind: 'error' });
+            } finally {
+              modal.setBusy(false);
+              readyStatus();
+            }
+          },
+        },
+      ],
+    });
+  }
+
+  /* ───────────── 도움말 ───────────── */
+  function openHelp(): void {
+    openModal({
+      title: 'SC-1998 사용법',
+      wide: true,
+      body: `
+        <div class="help-grid">
+          <section>
+            <h3>${icons.keyboard(16)} 연주</h3>
+            <ul>
+              <li><kbd>Z</kbd>~<kbd>/</kbd> 아랫줄, <kbd>Q</kbd>~<kbd>]</kbd> 윗줄 — 두 옥타브 반 (한글 입력 상태에서도 동작)</li>
+              <li><kbd>←</kbd> <kbd>→</kbd> 옥타브 이동 · <kbd>↑</kbd> <kbd>↓</kbd> 세기 조절</li>
+              <li><kbd>Space</kbd> 서스테인 페달 (누르고 있는 동안) · 화면의 <b>SUS</b> 클릭 시 고정</li>
+              <li>마우스·터치: 건반 <b>아래쪽</b>을 누를수록 세게, 누른 채 미끄러지면 글리산도</li>
+              <li><kbd>Esc</kbd> 모든 소리 끄기</li>
+            </ul>
+          </section>
+          <section>
+            <h3>${icons.midi(16)} MIDI · 녹음</h3>
+            <ul>
+              <li><kbd>Enter</kbd> 재생 / 일시정지 · 타임라인을 클릭·드래그해서 이동</li>
+              <li>.mid 파일을 화면에 끌어다 놓으면 바로 불러옵니다. 드럼(채널 10)은 기본 음소거</li>
+              <li>파일의 피치 벤드·팬·볼륨·익스프레션과 서스테인(반 페달 포함)·소스테누토·소프트 페달을 그대로 따라 연주합니다</li>
+              <li><b>REC</b> 로 연주(재생 중인 MIDI 포함)를 녹음 → WAV(16/24-bit) 또는 MIDI 로 내보내기</li>
+              <li>녹음은 음 정보로 저장되므로 나중에 다른 사운드 설정으로 다시 렌더링할 수 있어요</li>
+            </ul>
+          </section>
+          <section>
+            <h3>${icons.wave(16)} 원본 음성</h3>
+            <p>스타크래프트 게임 데이터의 <span class="mono">${esc(voice.originalHint)}</span> 을 그대로 씁니다. SAMPLE 패널에서 두 판을 고를 수 있어요.</p>
+            <ul>
+              <li><b>리마스터</b> — 스타크래프트: 리마스터 음원 (44.1 kHz, 기본)</li>
+              <li><b>1998</b> — 오리지널 음원 (22 kHz, 그 시절의 거친 질감)</li>
+            </ul>
+          </section>
+          <section>
+            <h3>${icons.sliders(16)} 피치 변환 방식</h3>
+            <ul>
+              <li><b>Hybrid</b> — 길이 변화를 절반쯤 보정한 자연스러운 절충</li>
+              <li><b>Natural</b> — 모든 음을 원본 길이로 (WSOLA 타임 스트레치)</li>
+            </ul>
+            <p>건반 영역마다 고품질(Kaiser-sinc) 리샘플링한 멀티샘플을 미리 만들어 앨리어싱 없이 재생하고, 음높이를 바꿔도 원본의 음색 윤곽이 절반쯤 유지되도록 보정합니다.</p>
+          </section>
+        </div>
+        <p class="legal">수익을 목적으로 하지 않는 비공식 팬 프로젝트입니다. StarCraft 와 게임 음성의 권리는 Blizzard Entertainment 에 있으며, 권리자의 요청에 의해 비공개 처리될 수 있습니다.</p>`,
+    });
+  }
+  $('helpBtn').addEventListener('click', openHelp);
+
+  /* ───────────── 드래그 & 드롭 ───────────── */
+  const overlay = $('dropOverlay');
+  let dragDepth = 0;
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+  window.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth++;
+    overlay.classList.add('is-on');
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) overlay.classList.remove('is-on');
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = 'copy';
+  });
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    overlay.classList.remove('is-on');
+    const f = e.dataTransfer!.files[0];
+    if (!f) return;
+    if (/\.(mid|midi|kar|rmi)$/i.test(f.name) || f.type.includes('midi')) void importMidi(f);
+    else toast('지원하지 않는 파일입니다. .mid 파일을 놓아 주세요.', { kind: 'error' });
+  });
+
+  /* ───────────── 시작 화면 ───────────── */
+  const startBtn = $<HTMLButtonElement>('startBtn');
+  startBtn.addEventListener('click', async () => {
+    startBtn.disabled = true;
+    $('splashProgress').hidden = false;
+    const bar = $('splashBar');
+    const status = $('splashStatus');
+    const progress: ProgressFn = (p, label) => {
+      bar.style.width = `${Math.round(p * 100)}%`;
+      status.textContent = label;
+    };
+    try {
+      progress(0.02, '오디오 엔진 시작 중…');
+      await engine.start();
+      meter.setAnalysers(engine.analysers);
+      setStatus('loading', '사운드 로딩');
+      await loadVoice(progress);
+      started = true;
+      progress(1, '준비 완료');
+      const splash = $('splash');
+      splash.classList.add('is-leaving');
+      setTimeout(() => splash.remove(), 700);
+      if (bank?.info.source === 'synth') {
+        setTimeout(
+          () =>
+            toast('원본 음성 파일을 찾지 못해 내장 합성음으로 연주합니다.', { kind: 'error', duration: 8000 }),
+          900,
+        );
+      }
+    } catch (err) {
+      progress(0, `시작하지 못했습니다: ${errMsg(err)}`);
+      setStatus('error', '오류');
+      startBtn.disabled = false;
+    }
+  });
+
+  /* ───────────── 렌더 루프 ───────────── */
+  const tpTime = $('tpTime');
+  const fill = $('timelineFill');
+  const thumb = $('timelineThumb');
+  const recTime = $('recTime');
+  let lastTimeText = '';
+  const loop = (ts: number) => {
+    requestAnimationFrame(loop);
+    viz.render(ts);
+    meter.draw(ts / 1000);
+    const dur = player.duration;
+    const t = clamp(player.currentTime(), 0, dur);
+    const text = formatTime(t);
+    if (text !== lastTimeText) {
+      tpTime.textContent = text;
+      lastTimeText = text;
+    }
+    const u = dur > 0 ? t / dur : 0;
+    fill.style.transform = `scaleX(${u})`;
+    thumb.style.left = `${u * 100}%`;
+    if (recorder.recording) recTime.textContent = formatTime(recorder.elapsed);
+  };
+
+  /* ───────────── 초기 렌더 ───────────── */
+  applyTheme();
+  renderVoiceCards();
+  renderSeg();
+  renderKbInfo();
+  renderTransport();
+  renderSongCard();
+  renderTakes();
+  applyPanels();
+  applyRange(true);
+  setStatus('idle', '오디오 대기');
+  requestAnimationFrame(loop);
+  startBtn.focus();
+
+  // 개발 모드 전용 디버그 핸들 (프로덕션 빌드에서는 제거됨)
+  if (import.meta.env.DEV) {
+    Object.assign(window, {
+      __sc1998: { engine, player, recorder, renderToWav, loadDemoSong, DEMO_SONGS, getBank: () => bank },
+    });
+  }
+}

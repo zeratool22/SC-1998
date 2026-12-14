@@ -1,0 +1,23 @@
+{
+  "name": "sc-1998",
+  "private": true,
+  "version": "0.1.0",
+  "description": "스타크래프트 웹 피아노 (비공식 팬 프로젝트)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@fontsource-variable/cinzel": "^5.3.1"
+  }
+}
