@@ -8,6 +8,23 @@ export type VoiceId = 'zergling' | 'zealot' | 'marine';
 /** 같은 원본 음성의 두 판 */
 export type SampleEdition = 'remastered' | 'classic';
 
+/** 유닛 음성 종류: 죽을 때의 단말마 / 명령을 내렸을 때의 대답 */
+export type SoundKind = 'death' | 'yes';
+
+export interface SoundKindDef {
+  /** 짧은 이름 (VOICE 패널의 ▲▼ 버튼 사이·상단 칩) */
+  label: string;
+  /** 언제 나오는 소리인지 */
+  desc: string;
+  /** 무대 안내 문구 「건반을 눌러 ○○를 연주하세요」의 ○○와 조사 */
+  stage: [word: string, particle: string];
+}
+
+export const SOUND_KINDS: Record<SoundKind, SoundKindDef> = {
+  death: { label: '죽음', desc: '유닛이 죽을 때 내는 단말마', stage: ['단말마', '를'] },
+  yes: { label: '명령', desc: '유닛에게 이동·공격을 명령할 때 나오는 대답', stage: ['명령 음성', '을'] },
+};
+
 export const EDITIONS: Record<SampleEdition, { label: string; title: string }> = {
   remastered: { label: '리마스터', title: '스타크래프트: 리마스터 음원 · 44.1 kHz' },
   classic: { label: '1998', title: '1998년 오리지널 음원 · 22 kHz 특유의 거친 질감' },
@@ -24,6 +41,15 @@ export interface BundledSample {
   root?: number;
 }
 
+/** 유닛 음성 한 종류 (예: 저글링 죽음 음성) */
+export interface VoiceSound {
+  kind: SoundKind;
+  /** 앱에 함께 들어 있는 원본 음성 (판별) */
+  bundled: Partial<Record<SampleEdition, BundledSample>>;
+  /** 원본 게임 데이터 안의 경로 (참고용) */
+  originalHint: string;
+}
+
 export interface VoiceDef {
   id: VoiceId;
   name: string;
@@ -31,10 +57,8 @@ export interface VoiceDef {
   race: 'Zerg' | 'Protoss' | 'Terran';
   raceKo: string;
   available: boolean;
-  /** 앱에 함께 들어 있는 원본 음성 (판별) */
-  bundled: Partial<Record<SampleEdition, BundledSample>>;
-  /** 원본 게임 데이터 안의 경로 (참고용) */
-  originalHint: string;
+  /** 고를 수 있는 음성 종류. 첫 항목이 기본이며, VOICE 패널의 ▲▼ 버튼이 이 순서로 넘깁니다. */
+  sounds: VoiceSound[];
   /** 음높이 감지 실패 시 사용할 기준음 */
   defaultRoot: number;
   /** 원본 샘플이 없을 때 쓸 내장 합성음 */
@@ -49,13 +73,29 @@ export const VOICES: Record<VoiceId, VoiceDef> = {
     race: 'Zerg',
     raceKo: '저그',
     available: true,
-    // 앞부분은 음정 없는 비명, 뒤 0.5~0.9초에 F#5 −30¢ 근처의 또렷한 음이 이어짐(두 판 동일).
-    // 첫 타격음(F4~F#4)과 맞춰 한 옥타브 아래를 기준음으로 씀.
-    bundled: {
-      remastered: { file: 'samples/zergling.wav', root: 65.7 },
-      classic: { file: 'samples/zergling-1998.wav', root: 65.7 },
-    },
-    originalHint: 'sound/zerg/zergling/zzedth00.wav',
+    sounds: [
+      {
+        kind: 'death',
+        // 앞부분은 음정 없는 비명, 뒤 0.5~0.9초에 F#5 −30¢ 근처의 또렷한 음이 이어짐(두 판 동일).
+        // 첫 타격음(F4~F#4)과 맞춰 한 옥타브 아래를 기준음으로 씀.
+        bundled: {
+          remastered: { file: 'samples/zergling.wav', root: 65.7 },
+          classic: { file: 'samples/zergling-1998.wav', root: 65.7 },
+        },
+        originalHint: 'sound/zerg/zergling/zzedth00.wav',
+      },
+      {
+        kind: 'yes',
+        // 처음 0.25초가 가장 큰 비명으로, 540~620 Hz 에 몰린 소리 덩어리의 가운데가 D5 +25¢ 근처이고
+        // 파형은 그 절반 주기(D4)로 되풀이됨. 뒤로는 B3 → A3 → C#3 로 내려가는 낮은 으르렁(두 판 동일).
+        // 첫 비명에 맞추고 죽음 음성(F#4 근처)과 음역이 비슷하도록 D4 +25¢ 를 기준음으로 씀.
+        bundled: {
+          remastered: { file: 'samples/zergling-yes.wav', root: 62.25 },
+          classic: { file: 'samples/zergling-yes-1998.wav', root: 62.25 },
+        },
+        originalHint: 'sound/zerg/zergling/zzeyes02.wav',
+      },
+    ],
     defaultRoot: 72,
     synth: 'zergling',
   },
@@ -66,8 +106,13 @@ export const VOICES: Record<VoiceId, VoiceDef> = {
     race: 'Protoss',
     raceKo: '프로토스',
     available: false,
-    bundled: { remastered: { file: 'samples/zealot.wav' }, classic: { file: 'samples/zealot-1998.wav' } },
-    originalHint: 'sound/protoss/zealot/pzedth00.wav',
+    sounds: [
+      {
+        kind: 'death',
+        bundled: { remastered: { file: 'samples/zealot.wav' }, classic: { file: 'samples/zealot-1998.wav' } },
+        originalHint: 'sound/protoss/zealot/pzedth00.wav',
+      },
+    ],
     defaultRoot: 64,
     synth: null,
   },
@@ -78,11 +123,21 @@ export const VOICES: Record<VoiceId, VoiceDef> = {
     race: 'Terran',
     raceKo: '테란',
     available: false,
-    bundled: { remastered: { file: 'samples/marine.wav' }, classic: { file: 'samples/marine-1998.wav' } },
-    originalHint: 'sound/terran/marine/tmadth00.wav',
+    sounds: [
+      {
+        kind: 'death',
+        bundled: { remastered: { file: 'samples/marine.wav' }, classic: { file: 'samples/marine-1998.wav' } },
+        originalHint: 'sound/terran/marine/tmadth00.wav',
+      },
+    ],
     defaultRoot: 60,
     synth: null,
   },
 };
 
 export const VOICE_ORDER: VoiceId[] = ['zergling', 'zealot', 'marine'];
+
+/** 유닛의 해당 종류 음성. 그 종류가 없는 유닛이면 기본(첫) 음성을 돌려줍니다. */
+export function voiceSound(def: VoiceDef, kind: SoundKind): VoiceSound {
+  return def.sounds.find((s) => s.kind === kind) ?? def.sounds[0];
+}

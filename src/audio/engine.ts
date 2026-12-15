@@ -144,8 +144,10 @@ export class AudioEngine {
     duration: number,
     source: NoteSource = 'song',
     ctl?: NoteControl,
+    /** 이미 울리고 있었던 시간(초) — 곡 중간부터 재생할 때 샘플 중간부터 이어 울림 */
+    offset = 0,
   ): Voice | null {
-    const v = this.instrument?.playNote(midi, velocity, when, duration, source, ctl) ?? null;
+    const v = this.instrument?.playNote(midi, velocity, when, duration, source, ctl, offset) ?? null;
     if (v) {
       this.emitVoice({ kind: 'start', id: v.id, midi, velocity, time: v.start, source });
       this.emitVoice({ kind: 'release', id: v.id, time: v.start + Math.max(0.02, duration) });

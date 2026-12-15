@@ -3,7 +3,18 @@ import { AudioEngine } from './audio/engine';
 import { renderToWav, type RenderNote } from './audio/render';
 import { SampleBank, type SampleInfo, type SampleSourceKind } from './audio/sampleBank';
 import { DEFAULT_SETTINGS, roomDecaySeconds, sanitizeSettings, TIMBRE_PRESERVE, TIME_LOCK, type SoundSettings, type TimeLockMode } from './audio/settings';
-import { EDITION_ORDER, EDITIONS, VOICE_ORDER, VOICES, type SampleEdition, type VoiceDef, type VoiceId } from './audio/voices';
+import {
+  EDITION_ORDER,
+  EDITIONS,
+  SOUND_KINDS,
+  VOICE_ORDER,
+  VOICES,
+  voiceSound,
+  type SampleEdition,
+  type SoundKind,
+  type VoiceDef,
+  type VoiceId,
+} from './audio/voices';
 import type { BitDepth } from './audio/wav';
 import { ComputerKeyboard } from './input/computerKeyboard';
 import { DEMO_SONGS, demoIndexOf, loadDemoSong, type DemoSong } from './midi/demo';
@@ -32,6 +43,8 @@ interface Prefs {
   rackOpen: boolean;
   drawerOpen: boolean;
   voice: VoiceId;
+  /** 음성 종류: 죽음 / 명령 (유닛에 없는 종류면 그 유닛의 기본 음성) */
+  voiceSound: SoundKind;
   /** 원본 음성 판: 리마스터 / 1998 */
   edition: SampleEdition;
   loop: boolean;
@@ -42,6 +55,7 @@ interface RawSample {
   name: string;
   source: SampleSourceKind;
   edition?: SampleEdition;
+  sound?: SoundKind;
   /** 미리 분석해 둔 기준음 (있으면 자동 감지보다 우선) */
   root?: number;
 }
@@ -71,6 +85,7 @@ export function bootstrap(): void {
     rackOpen: false,
     drawerOpen: window.innerWidth >= 1280,
     voice: 'zergling',
+    voiceSound: 'death',
     edition: 'remastered',
     loop: false,
     ...saved,
@@ -80,6 +95,7 @@ export function bootstrap(): void {
   prefs.rackOpen = false;
   if (!VOICES[prefs.voice]?.available) prefs.voice = 'zergling';
   if (!EDITIONS[prefs.edition]) prefs.edition = 'remastered';
+  if (!SOUND_KINDS[prefs.voiceSound]) prefs.voiceSound = 'death';
   let saveTimer = 0;
   const persist = () => {
     clearTimeout(saveTimer);
@@ -95,6 +111,8 @@ export function bootstrap(): void {
   const recorder = new Recorder(engine);
   let takes = loadTakes();
   let voice: VoiceDef = VOICES[prefs.voice];
+  /** 지금 고른 유닛·종류의 음성 */
+  const currentSound = () => voiceSound(voice, prefs.voiceSound);
   let bank: SampleBank | null = null;
   let bankToken = 0;
   let started = false;
@@ -236,6 +254,8 @@ export function bootstrap(): void {
   function applyTheme(): void {
     $('voiceChipGlyph').innerHTML = unitGlyph[voice.race];
     $('voiceChipName').textContent = voice.name;
+    const [word, particle] = SOUND_KINDS[currentSound().kind].stage;
+    $('emptyTitle').innerHTML = `건반을 눌러 <em>${esc(word)}</em>${particle} 연주하세요`;
     drawWave();
   }
 
@@ -248,14 +268,14 @@ export function bootstrap(): void {
       b.type = 'button';
       b.className = `voice-card${v.id === voice.id ? ' is-active' : ''}${v.available ? '' : ' is-locked'}`;
       b.setAttribute('aria-pressed', String(v.id === voice.id));
-      b.title = v.available ? `${v.nameKo} 죽음 음성` : `${v.nameKo} 음성은 다음 업데이트에서 추가됩니다`;
+      b.title = v.available ? `${v.nameKo} 음성` : `${v.nameKo} 음성은 다음 업데이트에서 추가됩니다`;
       b.innerHTML = `
         <span class="vc-medal"><span class="vc-glyph">${unitGlyph[v.race]}</span>${v.available ? '' : `<span class="vc-lock">${icons.lock(10)}</span>`}</span>
         <span class="vc-name">${v.name}</span>
         <span class="vc-ko">${v.available ? `${v.nameKo} · ${v.raceKo}` : `${v.nameKo} · 준비 중`}</span>`;
       b.addEventListener('click', () => {
         if (!v.available) {
-          toast(`${v.nameKo}(${v.name}) 죽음 음성은 다음 업데이트에서 추가될 예정입니다.`);
+          toast(`${v.nameKo}(${v.name}) 음성은 다음 업데이트에서 추가될 예정입니다.`);
           return;
         }
         if (v.id !== voice.id) void switchVoice(v.id);
@@ -270,9 +290,43 @@ export function bootstrap(): void {
     persist();
     applyTheme();
     renderVoiceCards();
+    renderSoundKind();
     if (!started) return;
     await reloadVoice('음성 불러오는 중…');
   }
+
+  /* 음성 종류(죽음 / 명령): VOICE 패널의 ▲▼ 버튼으로 차례로 넘깁니다. 끝에서 넘기면 처음으로 돌아갑니다. */
+  $('soundPrev').innerHTML = icons.caretUp(14);
+  $('soundNext').innerHTML = icons.caretDown(14);
+  function renderSoundKind(): void {
+    const list = voice.sounds;
+    const cur = currentSound();
+    const i = list.indexOf(cur);
+    const kind = SOUND_KINDS[cur.kind];
+    $('soundKindName').textContent = kind.label;
+    $('soundKindPos').textContent = `${i + 1} / ${list.length}`;
+    $('soundKindValue').title = `${voice.nameKo} ${kind.label} 음성 — ${kind.desc}`;
+    const single = list.length < 2;
+    for (const [id, step] of [['soundPrev', -1], ['soundNext', 1]] as const) {
+      const b = $<HTMLButtonElement>(id);
+      b.disabled = single;
+      const next = SOUND_KINDS[list[(i + step + list.length) % list.length].kind];
+      b.title = single ? `${voice.nameKo} 음성은 한 가지입니다` : `${next.label} 음성으로 바꾸기`;
+    }
+    $('soundKind').classList.toggle('is-single', single);
+  }
+  async function stepSound(step: number): Promise<void> {
+    const list = voice.sounds;
+    if (list.length < 2) return;
+    const next = list[(list.indexOf(currentSound()) + step + list.length) % list.length];
+    prefs.voiceSound = next.kind;
+    persist();
+    renderSoundKind();
+    applyTheme();
+    await reloadVoice(`${SOUND_KINDS[next.kind].label} 음성 불러오는 중…`);
+  }
+  $('soundPrev').addEventListener('click', () => void stepSound(-1));
+  $('soundNext').addEventListener('click', () => void stepSound(1));
 
   async function reloadVoice(label: string): Promise<void> {
     if (!started) {
@@ -306,7 +360,7 @@ export function bootstrap(): void {
     if (!bank) return;
     const info = bank.info;
     const src = SOURCE_LABEL[info.source];
-    $('voiceChipSrc').textContent = src;
+    $('voiceChipSrc').textContent = info.source === 'bundled' && info.sound ? `원본 ${SOUND_KINDS[info.sound].label} 음성` : src;
     $('voiceChip').classList.toggle('is-synth', info.source === 'synth');
     const pitch =
       info.rootSource === 'detected' && info.pitch
@@ -328,10 +382,11 @@ export function bootstrap(): void {
   /** 판 선택(리마스터 / 1998) 상태 */
   const editionSeg = $('editionSeg');
   function renderSampleControls(): void {
-    editionSeg.hidden = !EDITION_ORDER.some((e) => voice.bundled[e]);
+    const bundled = currentSound().bundled;
+    editionSeg.hidden = !EDITION_ORDER.some((e) => bundled[e]);
     editionSeg.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
       const e = b.dataset.value as SampleEdition;
-      b.hidden = !voice.bundled[e];
+      b.hidden = !bundled[e];
       b.classList.toggle('is-active', e === prefs.edition);
       b.setAttribute('aria-checked', String(e === prefs.edition));
     });
@@ -353,9 +408,10 @@ export function bootstrap(): void {
   /* ───────────── 샘플 로딩 ───────────── */
   /** 함께 들어 있는 원본 음성. 고른 판이 없으면 다른 판을 씁니다. */
   async function fetchBundled(def: VoiceDef, ctx: AudioContext): Promise<RawSample | null> {
+    const sound = voiceSound(def, prefs.voiceSound);
     const order = [prefs.edition, ...EDITION_ORDER.filter((e) => e !== prefs.edition)];
     for (const edition of order) {
-      const entry = def.bundled[edition];
+      const entry = sound.bundled[edition];
       if (!entry) continue;
       try {
         const res = await fetch(`${import.meta.env.BASE_URL}${entry.file}`);
@@ -363,9 +419,10 @@ export function bootstrap(): void {
         const decoded = await ctx.decodeAudioData(await res.arrayBuffer());
         return {
           channels: channelsOf(decoded),
-          name: `${def.nameKo} 죽음 음성 · ${EDITIONS[edition].label}`,
+          name: `${def.nameKo} ${SOUND_KINDS[sound.kind].label} 음성 · ${EDITIONS[edition].label}`,
           source: 'bundled',
           edition,
+          sound: sound.kind,
           root: entry.root,
         };
       } catch {
@@ -384,6 +441,7 @@ export function bootstrap(): void {
       source: raw.source,
       fileName: raw.name,
       edition: raw.edition,
+      sound: raw.sound,
       duration: prep.channels[0].length / sr,
       root: raw.root ?? prep.pitch?.midi ?? def.defaultRoot,
       rootSource: raw.root !== undefined ? 'preset' : prep.pitch ? 'detected' : 'fallback',
@@ -395,8 +453,23 @@ export function bootstrap(): void {
     );
   }
 
+  /**
+   * 최근에 만든 사운드 뱅크. 음성 종류(죽음·명령)나 판을 오갈 때 몇 초씩 다시 만들지 않도록
+   * 마지막 2개까지 보관합니다(뱅크 하나에 약 16 MB).
+   */
+  const bankCache = new Map<string, SampleBank>();
+  const bankKey = (voiceId: VoiceId, sound: SoundKind | undefined, edition: string | undefined, timeLock: number) =>
+    `${voiceId}|${sound ?? '-'}|${edition ?? '-'}|${timeLock}`;
+  function rememberBank(nb: SampleBank): void {
+    const k = bankKey(nb.info.voiceId, nb.info.sound, nb.info.edition, nb.options.timeLock);
+    bankCache.delete(k);
+    bankCache.set(k, nb);
+    while (bankCache.size > 2) bankCache.delete(bankCache.keys().next().value!);
+  }
+
   function installBank(nb: SampleBank): void {
     bank = nb;
+    rememberBank(nb);
     engine.setBank(nb);
     renderSampleInfo();
     readyStatus();
@@ -406,6 +479,11 @@ export function bootstrap(): void {
     const ctx = engine.ctx!;
     const def = voice;
     const token = ++bankToken;
+    const cached = bankCache.get(bankKey(def.id, voiceSound(def, prefs.voiceSound).kind, prefs.edition, zoneOptions().timeLock));
+    if (cached) {
+      installBank(cached);
+      return;
+    }
     progress(0.04, '샘플을 찾는 중…');
     let raw = await fetchBundled(def, ctx);
     if (!raw && def.synth) {
@@ -1003,8 +1081,9 @@ export function bootstrap(): void {
           </section>
           <section>
             <h3>${icons.wave(16)} 원본 음성</h3>
-            <p>스타크래프트 게임 데이터의 <span class="mono">${esc(voice.originalHint)}</span> 을 그대로 씁니다. SAMPLE 패널에서 두 판을 고를 수 있어요.</p>
+            <p>스타크래프트 게임 데이터의 <span class="mono">${esc(currentSound().originalHint)}</span> 을 그대로 씁니다. SAMPLE 패널에서 두 판을 고를 수 있어요.</p>
             <ul>
+              <li><b>▲ ▼</b> — VOICE 패널에서 음성 종류를 바꿉니다: 죽음(단말마) · 명령(이동·공격을 시킬 때의 대답)</li>
               <li><b>리마스터</b> — 스타크래프트: 리마스터 음원 (44.1 kHz, 기본)</li>
               <li><b>1998</b> — 오리지널 음원 (22 kHz, 그 시절의 거친 질감)</li>
             </ul>
@@ -1116,6 +1195,7 @@ export function bootstrap(): void {
   /* ───────────── 초기 렌더 ───────────── */
   applyTheme();
   renderVoiceCards();
+  renderSoundKind();
   renderSeg();
   renderKbInfo();
   renderTransport();

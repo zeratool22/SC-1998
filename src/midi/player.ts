@@ -2,13 +2,14 @@ import type { AudioEngine } from '../audio/engine';
 import type { NoteControl } from '../audio/instrument';
 import { lowerBound, type Song, type SongNote } from './song';
 
-/** 재생 속도에 맞춰 음 안의 변화 시점(음량·피치 벤드)을 당기거나 늦춤 */
+/** 재생 속도에 맞춰 음 안의 변화 시점(음량·피치 벤드·팬)을 당기거나 늦춤 */
 function atSpeed(n: SongNote, speed: number): NoteControl {
-  if (speed === 1 || (!n.levels && !n.bends)) return n;
+  if (speed === 1 || (!n.levels && !n.bends && !n.pans)) return n;
   return {
     ...n,
     levels: n.levels?.map((c) => ({ at: c.at / speed, gain: c.gain })),
     bends: n.bends?.map((c) => ({ at: c.at / speed, cents: c.cents })),
+    pans: n.pans?.map((c) => ({ at: c.at / speed, pan: c.pan })),
   };
 }
 
@@ -69,6 +70,7 @@ export class MidiPlayer {
     this.scheduledUntil = this.pos;
     this.next = lowerBound(this.song.notes, this.pos);
     this.playing = true;
+    this.resumeHeld();
     this.tick();
     this.timer = setInterval(this.tick, 25);
     this.changed();
@@ -122,6 +124,30 @@ export class MidiPlayer {
     this.timer = null;
     if (this.playing) this.engine.stopSource('song');
     this.playing = false;
+  }
+
+  /**
+   * 재생 위치보다 앞에서 시작해 아직 울리고 있어야 할 음(페달로 길게 끄는 화음 등)을 그 지점부터 이어 울림.
+   * 탐색하거나 일시정지 뒤 다시 재생해도 소리가 비지 않게 합니다
+   */
+  private resumeHeld(): void {
+    const song = this.song;
+    if (!song || this.pos <= 0) return;
+    const notes = song.notes;
+    for (let i = lowerBound(notes, this.pos - song.maxNoteDuration); i < this.next; i++) {
+      const n = notes[i];
+      const into = this.pos - n.time;
+      if (into <= 0 || n.time + n.duration <= this.pos || this.muted.has(n.track)) continue;
+      this.engine.scheduleNote(
+        n.midi + this.transpose,
+        n.velocity,
+        this.anchorCtx,
+        (n.duration - into) / this.speed,
+        'song',
+        atSpeed(n, this.speed),
+        into / this.speed,
+      );
+    }
   }
 
   private tick = (): void => {

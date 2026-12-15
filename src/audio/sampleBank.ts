@@ -1,7 +1,7 @@
 import type { DspClient } from './dsp/client';
 import type { PitchEstimate } from './dsp/pitch';
 import { planZones, type ZoneOptions } from './dsp/zones';
-import type { SampleEdition, VoiceId } from './voices';
+import type { SampleEdition, SoundKind, VoiceId } from './voices';
 
 export type SampleSourceKind = 'synth' | 'bundled';
 
@@ -13,6 +13,8 @@ export interface SampleInfo {
   duration: number;
   /** 원본 음성일 때 어느 판인지 */
   edition?: SampleEdition;
+  /** 원본 음성일 때 어떤 종류(죽음·명령)인지 */
+  sound?: SoundKind;
   /** 샘플이 실제로 내는 음높이(실수 MIDI) */
   root: number;
   /** root 를 정한 방법: 자동 감지 / 미리 분석한 값 / 감지 실패 시 기본값 */

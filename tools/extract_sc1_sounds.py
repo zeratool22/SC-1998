@@ -1,11 +1,13 @@
-"""스타크래프트: 리마스터 로컬 설치본에서 유닛 죽음 음성을 꺼내 public/samples/ 에 저장합니다.
+"""스타크래프트: 리마스터 로컬 설치본에서 유닛 음성을 꺼내 public/samples/ 에 저장합니다.
 
 사용법 (저장소 루트에서):
     python tools/extract_sc1_sounds.py "A:/블리자드/StarCraft"
     python tools/extract_sc1_sounds.py "C:/Program Files (x86)/StarCraft" --units zergling zealot marine
+    python tools/extract_sc1_sounds.py "A:/블리자드/StarCraft" --sounds death yes
 
 - 게임 폴더는 읽기만 합니다. 설치본을 바꾸지 않습니다.
-- 유닛마다 두 판을 만듭니다: <unit>.wav (리마스터, 44.1 kHz), <unit>-1998.wav (오리지널, 22.05 kHz).
+- 음성 종류: death(죽음) → <unit>.wav, yes(명령을 받았을 때의 대답) → <unit>-yes.wav.
+- 종류마다 두 판을 만듭니다: 리마스터(44.1 kHz)와 오리지널(파일 이름 끝에 -1998, 22.05 kHz).
 - 표준 라이브러리만 씁니다 (Python 3.9+).
 
 CASC 저장소 구조: .build.info → 빌드 설정(root, encoding 키) → data/*.idx 로 EKey 위치 조회
@@ -18,11 +20,13 @@ import struct
 import sys
 import zlib
 
+# 유닛별 음성 종류 → 게임 데이터 안의 경로. 없는 종류는 꺼내지 않습니다.
 UNITS = {
-    'zergling': 'sound/zerg/zergling/zzedth00.wav',
-    'zealot': 'sound/protoss/zealot/pzedth00.wav',
-    'marine': 'sound/terran/marine/tmadth00.wav',
+    'zergling': {'death': 'sound/zerg/zergling/zzedth00.wav', 'yes': 'sound/zerg/zergling/zzeyes02.wav'},
+    'zealot': {'death': 'sound/protoss/zealot/pzedth00.wav'},
+    'marine': {'death': 'sound/terran/marine/tmadth00.wav'},
 }
+SOUND_SUFFIX = {'death': '', 'yes': '-yes'}
 EDITIONS = {'': '', '-1998': 'SD/'}  # 파일 접미사 → root 경로 접두사
 
 
@@ -152,20 +156,25 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('install', help='스타크래프트 설치 폴더 (.build.info 가 있는 곳)')
     ap.add_argument('--units', nargs='+', default=['zergling'], choices=sorted(UNITS))
+    ap.add_argument('--sounds', nargs='+', default=sorted(SOUND_SUFFIX), choices=sorted(SOUND_SUFFIX))
     ap.add_argument('--out', default=os.path.join(os.path.dirname(__file__), '..', 'public', 'samples'))
     args = ap.parse_args()
 
     casc = Casc(args.install)
     os.makedirs(args.out, exist_ok=True)
     for unit in args.units:
-        for suffix, prefix in EDITIONS.items():
-            data = casc.read(prefix + UNITS[unit])
-            if data[:4] != b'RIFF' or data[8:12] != b'WAVE':
-                sys.exit('%s%s 이(가) WAV 가 아닙니다' % (prefix, UNITS[unit]))
-            out = os.path.normpath(os.path.join(args.out, unit + suffix + '.wav'))
-            with open(out, 'wb') as f:
-                f.write(data)
-            print('%-44s → %s (%d bytes)' % (prefix + UNITS[unit], out, len(data)))
+        for sound in args.sounds:
+            path = UNITS[unit].get(sound)
+            if not path:
+                continue
+            for suffix, prefix in EDITIONS.items():
+                data = casc.read(prefix + path)
+                if data[:4] != b'RIFF' or data[8:12] != b'WAVE':
+                    sys.exit('%s%s 이(가) WAV 가 아닙니다' % (prefix, path))
+                out = os.path.normpath(os.path.join(args.out, unit + SOUND_SUFFIX[sound] + suffix + '.wav'))
+                with open(out, 'wb') as f:
+                    f.write(data)
+                print('%-44s → %s (%d bytes)' % (prefix + path, out, len(data)))
 
 
 if __name__ == '__main__':

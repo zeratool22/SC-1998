@@ -7,6 +7,8 @@ export interface Voice {
   id: number;
   midi: number;
   source: string;
+  /** 곡의 트랙 번호 (건반 연주는 없음) — 같은 높이의 이전 소리는 같은 트랙끼리만 끊음 */
+  track: number | undefined;
   start: number;
   sampleEnd: number;
   stopAt: number;
@@ -21,8 +23,14 @@ export interface Voice {
   nodes: AudioNode[];
 }
 
-const MAX_VOICES = 72;
+/**
+ * 동시 발음 수 한도 — 넘으면 가장 오래된 소리부터 정리.
+ * 여러 트랙이 같은 음을 겹쳐 울리는 검은악보(Black MIDI)는 한 번에 185개쯤 겹치기도 해서, 잘리는 음이 없도록 넉넉히 둠
+ */
+const MAX_VOICES = 192;
 const ATTACK = 0.003;
+/** 이미 울리고 있었을 음을 중간부터 이어 울릴 때, 파형 한가운데서 시작하는 딸깍 소리를 막는 짧은 페이드 인(초) */
+const RESUME_FADE = 0.012;
 /** 음량·음높이 변화 지점마다 딸깍 소리가 나지 않도록 짧게 이어 줌(초) */
 const CURVE_RAMP = 0.005;
 /** MIDI 팬이 있을 때 건반 위치에 따른 좌우 퍼짐은 이만큼만 남김 (채널 자리를 지키도록) */
@@ -40,8 +48,19 @@ export interface BendPoint {
   cents: number;
 }
 
+/** 음이 울리는 동안의 팬: 음 시작 기준 시점(초)과 자리 −1..1 */
+export interface PanPoint {
+  at: number;
+  pan: number;
+}
+
 /** MIDI 파일에서 온, 음마다의 표현 정보. 비어 있으면 건반으로 친 음과 똑같이 울립니다 */
 export interface NoteControl {
+  /**
+   * 곡의 트랙 번호. 같은 높이를 다시 치면 이전 소리를 댐퍼처럼 끊는데, 같은 트랙끼리만 끊습니다
+   * (다른 악기가 같은 음을 길게 끌고 있으면 그대로 둠). 건반 연주는 비워 두어 건반끼리 끊음
+   */
+  track?: number;
   /** 채널 볼륨·익스프레션(CC7·CC11) 음량 배율 (곡에서 가장 큰 값이 1). 없으면 1 */
   gain?: number;
   /** 울리는 동안 바뀐 음량 */
@@ -52,6 +71,8 @@ export interface NoteControl {
   bends?: readonly BendPoint[];
   /** 채널 팬(CC10) −1(왼쪽)..1(오른쪽). 있으면 건반 위치에 따른 퍼짐은 이 자리 둘레로 좁게 */
   pan?: number;
+  /** 울리는 동안 바뀐 팬 */
+  pans?: readonly PanPoint[];
   /** 서스테인 페달을 반쯤 밟아 늘어난 릴리스(초) — 소리 설정의 Release 에 더함 */
   releaseExtra?: number;
 }
@@ -61,6 +82,56 @@ export function lowestBend(ctl: NoteControl): number {
   let low = Math.min(0, ctl.bend ?? 0);
   for (const b of ctl.bends ?? []) low = Math.min(low, b.cents);
   return low;
+}
+
+/** 변화 목록을 음 시작 뒤 offset 초 지점에서 본 것: [그때까지 마지막 변화, 남은 변화(시점을 offset 만큼 당김)] */
+function splitAt<P extends { at: number }>(points: readonly P[], offset: number): [P | undefined, P[]] {
+  let last: P | undefined;
+  const rest: P[] = [];
+  for (const p of points) {
+    if (p.at <= offset) last = p;
+    else rest.push({ ...p, at: p.at - offset });
+  }
+  return [last, rest];
+}
+
+/**
+ * 음 시작 뒤 offset 초 지점부터 본 표현 정보 — 그 시점의 음량·피치 벤드·팬으로 시작하고, 뒤의 변화는 앞당김.
+ * 곡 중간부터 재생할 때 이미 울리고 있었을 음을 이어 울리는 데 씀
+ */
+export function controlFrom(ctl: NoteControl, offset: number): NoteControl {
+  if (offset <= 0) return ctl;
+  const out: NoteControl = { ...ctl };
+  if (ctl.levels) {
+    const [last, rest] = splitAt(ctl.levels, offset);
+    if (last) out.gain = last.gain;
+    out.levels = rest.length ? rest : undefined;
+  }
+  if (ctl.bends) {
+    const [last, rest] = splitAt(ctl.bends, offset);
+    if (last) out.bend = last.cents;
+    out.bends = rest.length ? rest : undefined;
+  }
+  if (ctl.pans) {
+    const [last, rest] = splitAt(ctl.pans, offset);
+    if (last) out.pan = last.pan;
+    out.pans = rest.length ? rest : undefined;
+  }
+  return out;
+}
+
+/** 음 시작부터 offset 초 동안 샘플이 실제로 지나간 길이(초, 재생 속도 1 기준) — 피치 벤드로 올라간 동안은 빨리, 내려간 동안은 느리게 */
+export function bentSeconds(ctl: NoteControl, offset: number): number {
+  let from = 0;
+  let cents = ctl.bend ?? 0;
+  let sum = 0;
+  for (const b of ctl.bends ?? []) {
+    if (b.at >= offset) break;
+    sum += (b.at - from) * 2 ** (cents / 1200);
+    from = b.at;
+    cents = b.cents;
+  }
+  return sum + (offset - from) * 2 ** (cents / 1200);
 }
 let voiceSeq = 0;
 
@@ -166,10 +237,21 @@ export class Instrument {
    * 음 하나를 재생합니다.
    * duration 이 null 이면 releaseVoice() 가 호출될 때까지(또는 샘플 끝까지) 울립니다.
    * ctl 은 MIDI 파일에서 온 음량·피치 벤드·팬·반 페달 정보 (세기와 따로 적용).
+   * offset 이 있으면 음이 이미 그만큼(초) 울리고 있었던 것으로 보고 샘플 중간부터 이어 울립니다 (duration 은 남은 길이).
    */
-  playNote(midi: number, velocity: number, when: number, duration: number | null, source: string, ctl: NoteControl = {}): Voice | null {
+  playNote(
+    midi: number,
+    velocity: number,
+    when: number,
+    duration: number | null,
+    source: string,
+    ctl: NoteControl = {},
+    offset = 0,
+  ): Voice | null {
     const bank = this.bank;
     if (!bank) return null;
+    const skipped = offset > 0 ? bentSeconds(ctl, offset) : 0;
+    ctl = controlFrom(ctl, offset);
     const level = ctl.gain ?? 1;
     const levelChanges = ctl.levels;
     // 처음부터 끝까지 음량이 0 이면 보이스를 쓰지 않음 (다른 음이 동시 발음 한도로 끊기지 않게)
@@ -179,6 +261,9 @@ export class Instrument {
     const t = Math.max(when, ctx.currentTime);
     const vel = clamp(velocity, 0.01, 1);
     const { buffer, rate } = bank.pick(midi + s.transpose);
+    // 이어 울릴 음의 샘플이 이미 끝났으면 건너뜀
+    const sampleOffset = skipped * rate;
+    if (sampleOffset >= buffer.duration) return null;
     const peak = this.velocityGain(vel);
 
     // 피치 벤드는 재생 속도로 옮김 (detune, 센트) — 샘플러답게 길이와 음색도 그만큼 함께 변함
@@ -195,8 +280,18 @@ export class Instrument {
     const env = new GainNode(ctx, { gain: 0 });
     const choke = new GainNode(ctx, { gain: 1 });
     const spread = clamp((midi - 64) / 40, -1, 1) * s.width * 0.85;
-    const position = ctl.pan === undefined ? spread : clamp(ctl.pan + spread * KEY_SPREAD_WITH_PAN, -1, 1);
+    const place = (p: number) => clamp(p + spread * KEY_SPREAD_WITH_PAN, -1, 1);
+    const position = ctl.pan === undefined ? spread : place(ctl.pan);
     const pan = new StereoPannerNode(ctx, { pan: position });
+    if (ctl.pans?.length) {
+      let prev = position;
+      for (const p of ctl.pans) {
+        const next = place(p.pan);
+        pan.pan.setValueAtTime(prev, t + p.at);
+        pan.pan.linearRampToValueAtTime(next, t + p.at + CURVE_RAMP);
+        prev = next;
+      }
+    }
     const nodes: AudioNode[] = [src, env, choke, pan];
     let head: AudioNode = src;
     if (s.velocityTone) {
@@ -225,15 +320,16 @@ export class Instrument {
     pan.connect(this.bus);
 
     env.gain.setValueAtTime(0, t);
-    env.gain.linearRampToValueAtTime(peak, t + ATTACK);
-    src.start(t);
+    env.gain.linearRampToValueAtTime(peak, t + (offset > 0 ? RESUME_FADE : ATTACK));
+    src.start(t, sampleOffset);
 
     const voice: Voice = {
       id: ++voiceSeq,
       midi,
       source,
+      track: ctl.track,
       start: t,
-      sampleEnd: t + buffer.duration / (rate * 2 ** (lowestBend(ctl) / 1200)),
+      sampleEnd: t + (buffer.duration - sampleOffset) / (rate * 2 ** (lowestBend(ctl) / 1200)),
       stopAt: Infinity,
       releaseAt: null,
       chokeAt: null,
@@ -247,8 +343,8 @@ export class Instrument {
 
     // 이미 끝난 보이스는 추적 목록에서 정리
     this.voices = this.voices.filter((o) => this.endOf(o) > t - 0.05);
-    // 같은 건반을 다시 치면 이전 소리를 댐퍼처럼 빠르게 줄임
-    for (const o of this.voices) if (o.midi === midi && this.endOf(o) > t) this.chokeVoice(o, t, 0.045);
+    // 같은 건반을 다시 치면 이전 소리를 댐퍼처럼 빠르게 줄임 — 같은 트랙(건반 연주는 건반끼리)일 때만
+    for (const o of this.voices) if (o.midi === midi && o.track === ctl.track && this.endOf(o) > t) this.chokeVoice(o, t, 0.045);
     // 동시 발음 수 제한: 가장 오래된 소리부터 정리
     const active = this.voices.filter((o) => o.start <= t && this.endOf(o) > t && o.chokeAt === null);
     if (active.length >= MAX_VOICES) {

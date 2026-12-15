@@ -705,6 +705,84 @@ em {
   color: #6b7596;
 }
 
+/* 음성 종류(죽음 / 명령): 메달 오른쪽의 ▲▼ 버튼 */
+.voice-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sound-kind {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 56px;
+}
+.sk-arrow {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(179, 188, 214, 0.25);
+  background: transparent;
+  color: #c6cde2;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.sk-arrow svg {
+  display: block;
+}
+.sk-arrow:hover:not(:disabled) {
+  border-color: var(--gold);
+  background: rgba(226, 190, 106, 0.16);
+  color: var(--gold-light);
+  box-shadow: 0 0 16px -6px rgba(226, 190, 106, 0.7);
+}
+.sk-arrow:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.sk-arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.sk-value {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--gold);
+  background: rgba(226, 190, 106, 0.12);
+  box-shadow: 0 0 16px -6px rgba(226, 190, 106, 0.7);
+}
+.sk-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--gold-light);
+  white-space: nowrap;
+}
+.sk-pos {
+  font: 500 9.5px/1.2 var(--mono);
+  color: var(--text-3);
+}
+.sound-kind.is-single .sk-value {
+  border-color: rgba(179, 188, 214, 0.25);
+  background: transparent;
+  box-shadow: none;
+}
+.sound-kind.is-single .sk-name {
+  color: #c6cde2;
+}
+
 /* 피치 */
 .panel-pitch {
   width: 222px;

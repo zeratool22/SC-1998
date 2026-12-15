@@ -3,6 +3,8 @@ const svg = (body: string, size = 18, extra = '') =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${body}</svg>`;
 
 export const icons = {
+  caretUp: (s = 18) => svg('<path d="M12 7.5l6.5 8h-13z" fill="currentColor" stroke="none"/>', s),
+  caretDown: (s = 18) => svg('<path d="M12 16.5l-6.5-8h13z" fill="currentColor" stroke="none"/>', s),
   play: (s = 18) => svg('<path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke="none"/>', s),
   pause: (s = 18) => svg('<rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/>', s),
   stop: (s = 18) => svg('<rect x="5.5" y="5.5" width="13" height="13" rx="2" fill="currentColor" stroke="none"/>', s),

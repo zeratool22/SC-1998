@@ -25,6 +25,41 @@ export interface ParsedMidi {
   tracks: ParsedTrack[];
   tempos: { tick: number; uspq: number }[];
   timeSigs: { tick: number; num: number; den: number }[];
+  /** SysEx 로 정한 드럼 채널 (GM·GS·XG 리셋, GS·XG 드럼 파트 지정). 없으면 10번 채널만 드럼 */
+  drumParts: DrumPart[];
+}
+
+export interface DrumPart {
+  tick: number;
+  ch: number;
+  drum: boolean;
+}
+
+/**
+ * 드럼 채널을 정하는 SysEx 를 읽습니다 (data 는 F0 다음 바이트부터).
+ * - GM·GM2 System On, GS 리셋, XG System On: 10번 채널만 드럼으로 되돌림
+ * - GS 「USE FOR RHYTHM PART」(41 dev 42 12 40 1x 15 vv): 파트 x 를 드럼(vv 1·2) 또는 일반(0)으로
+ * - XG 「PART MODE」(43 1n 4C 08 pp 07 vv): 파트 pp 를 드럼(vv 1 이상) 또는 일반(0)으로
+ */
+function readSysEx(d: Uint8Array, tick: number, out: DrumPart[]): void {
+  const reset = () => {
+    for (let ch = 0; ch < 16; ch++) out.push({ tick, ch, drum: ch === 9 });
+  };
+  if (d[0] === 0x7e && d[2] === 0x09 && (d[3] === 0x01 || d[3] === 0x03)) {
+    reset();
+  } else if (d[0] === 0x41 && d[2] === 0x42 && d[3] === 0x12) {
+    const [a1, a2, a3, v] = [d[4], d[5], d[6], d[7]];
+    if ((a1 === 0x40 || a1 === 0x00) && a2 === 0x00 && a3 === 0x7f) reset(); // GS 리셋 · 시스템 모드 설정
+    else if (a1 === 0x40 && (a2 & 0xf0) === 0x10 && a3 === 0x15 && v !== undefined) {
+      // GS 파트 번호: x = 0 이 10번 파트, 1–9 가 1–9번, A–F 가 11–16번
+      const x = a2 & 0x0f;
+      out.push({ tick, ch: x === 0 ? 9 : x <= 9 ? x - 1 : x, drum: v > 0 });
+    }
+  } else if (d[0] === 0x43 && (d[1] & 0xf0) === 0x10 && d[2] === 0x4c) {
+    const [a1, a2, a3, v] = [d[3], d[4], d[5], d[6]];
+    if (a1 === 0x00 && a2 === 0x00 && a3 === 0x7e) reset();
+    else if (a1 === 0x08 && a2 < 16 && a3 === 0x07 && v !== undefined) out.push({ tick, ch: a2, drum: v > 0 });
+  }
 }
 
 class Reader {
@@ -111,6 +146,7 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
   const tracks: ParsedTrack[] = [];
   const tempos: ParsedMidi['tempos'] = [];
   const timeSigs: ParsedMidi['timeSigs'] = [];
+  const drumParts: DrumPart[] = [];
 
   while (tracks.length < trackCount && r.pos + 8 <= bytes.length) {
     const id = r.str(4);
@@ -142,7 +178,8 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
         } else if (status === 0xf0 || status === 0xf7) {
           // 길이를 먼저 읽어야 함: `r.pos += r.vlq()` 는 vlq() 가 옮긴 위치를 덮어써 1바이트 덜 건너뜀
           const len = r.vlq();
-          r.pos += len;
+          const data = r.bytes(len);
+          if (status === 0xf0) readSysEx(data, tick, drumParts);
         } else if (status >= 0xf0) {
           r.pos += status === 0xf2 ? 2 : status === 0xf1 || status === 0xf3 ? 1 : 0;
         } else {
@@ -165,7 +202,7 @@ export function parseMidi(input: ArrayBuffer | Uint8Array): ParsedMidi {
     tracks.push({ name, events, endTick: tick });
   }
   if (!tracks.length) throw new Error('MIDI 트랙을 찾을 수 없습니다');
-  return { format, ppq, ticksPerSecond, tracks, tempos, timeSigs };
+  return { format, ppq, ticksPerSecond, tracks, tempos, timeSigs, drumParts };
 }
 
 /** 템포 맵을 반영한 틱 → 초 변환 함수 */
@@ -203,7 +240,13 @@ interface RawNote {
   note: number;
   vel: number;
   ch: number;
+  /** 모든 소리 끄기(CC120)로 끝남 — 페달과 상관없이 그 자리에서 멈춤 */
+  cut?: boolean;
 }
+
+/** 모든 소리 끄기(CC120)·모든 음 끄기(CC123) */
+const ALL_SOUND_OFF = 120;
+const ALL_NOTES_OFF = 123;
 
 /** 채널 볼륨·익스프레션의 GM 기본값 (CC7 = 100, CC11 = 127) */
 const DEFAULT_VOLUME = 100;
@@ -326,11 +369,15 @@ interface ChannelState {
   bend: number;
   bendSemis: number;
   bendCents: number;
+  /** 채널 미세 조율 RPN 1 (14비트, 8192 가 가운데, ±100센트) */
+  fineTune: number;
+  /** 채널 거친 조율 RPN 2 (반음, 0 이 가운데) */
+  coarseTune: number;
   rpnMsb: number;
   rpnLsb: number;
   /** 음량 배율 (볼륨 × 익스프레션) */
   level: Curve;
-  /** 피치 벤드(센트) */
+  /** 음높이 변화(센트): 피치 벤드 + 채널 조율 */
   pitch: Curve;
   pan: Curve;
   sustain: Curve;
@@ -347,15 +394,19 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
   // 채널 메시지라서 어느 트랙에 적혀 있든 같은 채널의 모든 음에 적용됩니다.
   const programs = new Map<number, number>();
   const ctlEvents: { tick: number; ch: number; cc: number; value: number }[] = [];
-  for (const tr of p.tracks) {
+  // 모든 음·소리 끄기도 채널 메시지라 다른 트랙에 적혀 있어도 그 채널의 음을 끕니다
+  const allOff: { tick: number; ch: number; ti: number; cut: boolean }[] = [];
+  for (const [ti, tr] of p.tracks.entries()) {
     for (const e of tr.events) {
-      if (e.kind === 'cc' && WATCHED_CC.has(e.cc)) ctlEvents.push({ tick: e.tick, ch: e.ch, cc: e.cc, value: e.value });
+      if (e.kind === 'cc' && (e.cc === ALL_NOTES_OFF || e.cc === ALL_SOUND_OFF)) allOff.push({ tick: e.tick, ch: e.ch, ti, cut: e.cc === ALL_SOUND_OFF });
+      else if (e.kind === 'cc' && WATCHED_CC.has(e.cc)) ctlEvents.push({ tick: e.tick, ch: e.ch, cc: e.cc, value: e.value });
       else if (e.kind === 'bend') ctlEvents.push({ tick: e.tick, ch: e.ch, cc: BEND, value: e.value });
       else if (e.kind === 'program' && !programs.has(e.ch)) programs.set(e.ch, e.program);
     }
   }
   // 같은 틱 안에서는 적힌 순서를 지킴 (RPN 선택 → 데이터 입력) — sort 는 안정 정렬
   ctlEvents.sort((a, b) => a.tick - b.tick);
+  allOff.sort((a, b) => a.tick - b.tick);
   const channels = new Map<number, ChannelState>();
   let panUsed = false;
   for (const e of ctlEvents) {
@@ -367,6 +418,8 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
         bend: 0,
         bendSemis: DEFAULT_BEND_SEMITONES,
         bendCents: 0,
+        fineTune: 8192,
+        coarseTune: 0,
         rpnMsb: 127,
         rpnLsb: 127,
         level: new Curve(defaultLevel),
@@ -378,7 +431,8 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
       };
       channels.set(e.ch, c);
     }
-    const rpnBendRange = c.rpnMsb === 0 && c.rpnLsb === 0;
+    // 고른 RPN: 0 벤드 범위, 1 미세 조율, 2 거친 조율 (그 밖·NRPN·해제는 −1)
+    const rpn = c.rpnMsb === 0 ? c.rpnLsb : -1;
     switch (e.cc) {
       case 7:
         c.vol = e.value;
@@ -409,16 +463,22 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
       case 98: // NRPN 을 고르면 그 뒤 데이터 입력은 벤드 범위가 아님
         c.rpnMsb = c.rpnLsb = 127;
         break;
+      // 데이터 입력: MSB(6)를 받으면 LSB(38)는 0 으로 봄 (MIDI 1.0 규격)
       case 6:
-        if (rpnBendRange) c.bendSemis = Math.min(e.value, MAX_BEND_SEMITONES);
+        if (rpn === 0) {
+          c.bendSemis = Math.min(e.value, MAX_BEND_SEMITONES);
+          c.bendCents = 0;
+        } else if (rpn === 1) c.fineTune = e.value << 7;
+        else if (rpn === 2) c.coarseTune = e.value - 64;
         break;
       case 38:
-        if (rpnBendRange) c.bendCents = Math.min(e.value, 99);
+        if (rpn === 0) c.bendCents = Math.min(e.value, 99);
+        else if (rpn === 1) c.fineTune = (c.fineTune & ~0x7f) | e.value;
         break;
       case BEND:
         c.bend = e.value;
         break;
-      case 121: // 모든 컨트롤러 초기화 (RP-015): 볼륨·팬·벤드 범위는 그대로
+      case 121: // 모든 컨트롤러 초기화 (RP-015): 볼륨·팬·벤드 범위·조율은 그대로
         c.expr = DEFAULT_EXPRESSION;
         c.bend = 0;
         c.sustain.set(e.tick, 0);
@@ -429,7 +489,8 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
     }
     c.level.set(e.tick, channelLevel(c.vol, c.expr));
     const range = c.bendSemis * 100 + c.bendCents;
-    c.pitch.set(e.tick, c.bend >= 0 ? (c.bend / 8191) * range : (c.bend / 8192) * range);
+    const tuning = c.coarseTune * 100 + ((c.fineTune - 8192) / 8192) * 100;
+    c.pitch.set(e.tick, (c.bend >= 0 ? (c.bend / 8191) * range : (c.bend / 8192) * range) + tuning);
   }
 
   const pedals = new Map<number, { sustain: Spans; sostenuto: Spans }>();
@@ -439,7 +500,7 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
   const noteEnd = (n: RawNote): { end: number; releaseExtra: number } => {
     const c = channels.get(n.ch);
     const ped = pedals.get(n.ch);
-    if (!c || !ped) return { end: n.end, releaseExtra: 0 };
+    if (!c || !ped || n.cut) return { end: n.end, releaseExtra: 0 };
     let held = n.end;
     // 소스테누토(CC66): 페달을 밟는 순간 누르고 있던 음만 페달을 뗄 때까지 유지
     const so = lastBelow(ped.sostenuto.from, n.end);
@@ -461,14 +522,32 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
   const groups = new Map<string, { ti: number; ch: number; name: string; notes: RawNote[] }>();
   p.tracks.forEach((tr, ti) => {
     const open = new Map<number, { tick: number; vel: number }[]>();
-    const add = (ch: number, note: number, start: number, end: number, vel: number) => {
+    const add = (ch: number, note: number, start: number, end: number, vel: number, cut = false) => {
       const key = `${ti}:${ch}`;
       let g = groups.get(key);
       if (!g) groups.set(key, (g = { ti, ch, name: tr.name, notes: [] }));
-      g.notes.push({ start, end, note, vel, ch });
+      g.notes.push(cut ? { start, end, note, vel, ch, cut } : { start, end, note, vel, ch });
+    };
+    /** 채널 ch 에서 눌려 있는 음을 모두 tick 에서 뗌 */
+    const closeAll = (ch: number, tick: number, cut: boolean) => {
+      for (const [k, stack] of open) {
+        if (k >> 7 !== ch) continue;
+        for (const o of stack) add(ch, k & 127, o.tick, tick, o.vel, cut);
+        stack.length = 0;
+      }
+    };
+    // 다른 트랙에 적힌 모든 음 끄기는 같은 틱의 새 음보다 먼저 적용 (끈 뒤 새로 시작하는 음이 살아남게)
+    let ai = 0;
+    const othersUntil = (tick: number) => {
+      for (; ai < allOff.length && allOff[ai].tick <= tick; ai++) {
+        const a = allOff[ai];
+        if (a.ti !== ti) closeAll(a.ch, a.tick, a.cut);
+      }
     };
     for (const e of tr.events) {
-      if (e.kind === 'on') {
+      othersUntil(e.tick);
+      if (e.kind === 'cc' && (e.cc === ALL_NOTES_OFF || e.cc === ALL_SOUND_OFF)) closeAll(e.ch, e.tick, e.cc === ALL_SOUND_OFF);
+      else if (e.kind === 'on') {
         const k = e.ch * 128 + e.note;
         let stack = open.get(k);
         if (!stack) open.set(k, (stack = []));
@@ -478,10 +557,22 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
         if (o) add(e.ch, e.note, o.tick, e.tick, o.vel);
       }
     }
+    othersUntil(tr.endTick);
     for (const [k, stack] of open) for (const o of stack) add(k >> 7, k & 127, o.tick, tr.endTick, o.vel);
   });
 
   const ordered = [...groups.values()].sort((a, b) => a.ti - b.ti || a.ch - b.ch);
+  for (const g of ordered) g.notes.sort((a, b) => a.start - b.start);
+  // 드럼 여부는 트랙의 첫 음이 울릴 때의 설정으로 (보통 곡 앞에서 SysEx 로 정함)
+  const drumParts = [...p.drumParts].sort((a, b) => a.tick - b.tick);
+  const isDrumAt = (ch: number, tick: number): boolean => {
+    let drum = ch === 9;
+    for (const d of drumParts) {
+      if (d.tick > tick) break;
+      if (d.ch === ch) drum = d.drum;
+    }
+    return drum;
+  };
   const channelsPerTrack = new Map<number, number>();
   for (const g of ordered) channelsPerTrack.set(g.ti, (channelsPerTrack.get(g.ti) ?? 0) + 1);
 
@@ -491,7 +582,7 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
   const rawLevel: number[] = [];
   const rawChanges: ({ at: number; value: number }[] | undefined)[] = [];
   ordered.forEach((g, index) => {
-    const isDrum = g.ch === 9;
+    const isDrum = isDrumAt(g.ch, g.notes[0]?.start ?? 0);
     let name = g.name || (isDrum ? '드럼' : `트랙 ${index + 1}`);
     if ((channelsPerTrack.get(g.ti) ?? 0) > 1) name += ` · Ch ${g.ch + 1}`;
     tracks.push({
@@ -503,7 +594,6 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
       noteCount: g.notes.length,
       color: TRACK_COLORS[index % TRACK_COLORS.length],
     });
-    g.notes.sort((a, b) => a.start - b.start);
     g.notes.forEach((n, i) => {
       const held = noteEnd(n);
       let end = held.end;
@@ -529,9 +619,13 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
         channel: n.ch,
       };
       if (held.releaseExtra > 0) note.releaseExtra = held.releaseExtra;
-      // 팬을 쓰는 곡이면 모든 음에 자리를 줌 (팬이 없는 채널은 가운데)
-      if (panUsed) note.pan = c ? c.pan.at(n.start) : 0;
       const until = duration + CURVE_TAIL + held.releaseExtra;
+      // 팬을 쓰는 곡이면 모든 음에 자리를 줌 (팬이 없는 채널은 가운데). 울리는 동안 움직이면 따라감
+      if (panUsed) {
+        note.pan = c ? c.pan.at(n.start) : 0;
+        const pans = c?.pan.changes(n.start, t0, until, toSec);
+        if (pans) note.pans = pans.map((p) => ({ at: p.at, pan: p.value }));
+      }
       if (c) {
         const cents = c.pitch.at(n.start);
         if (cents !== 0) note.bend = cents;
@@ -566,7 +660,15 @@ export function songFromMidi(p: ParsedMidi, fileName: string): Song {
     }
   }
 
-  const bpm = p.tempos.length ? Math.round(60e6 / [...p.tempos].sort((a, b) => a.tick - b.tick)[0].uspq) : 120;
+  // 곡 템포는 첫 음이 울릴 때의 템포로 표시 (곡 앞에 다른 템포의 짧은 준비 마디를 둔 파일이 있음)
+  let firstTick = Infinity;
+  for (const g of ordered) if (g.notes.length) firstTick = Math.min(firstTick, g.notes[0].start);
+  let uspq = 0;
+  for (const t of [...p.tempos].sort((a, b) => a.tick - b.tick)) {
+    if (uspq && t.tick > firstTick) break;
+    uspq = t.uspq;
+  }
+  const bpm = uspq ? Math.round(60e6 / uspq) : 120;
   const duration = notes.reduce((m, n) => Math.max(m, n.time + n.duration), toSec(lastTick));
   let bars: number[] = [];
   if (p.ppq) {

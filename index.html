@@ -78,7 +78,17 @@
         <div class="rack-inner">
           <div class="panel panel-voices">
             <div class="panel-label">VOICE <span>유닛 음성</span></div>
-            <div class="voice-cards" id="voiceCards"></div>
+            <div class="voice-row">
+              <div class="voice-cards" id="voiceCards"></div>
+              <div class="sound-kind" id="soundKind" role="group" aria-label="음성 종류">
+                <button class="sk-arrow" id="soundPrev" type="button" aria-label="이전 음성 종류"></button>
+                <div class="sk-value" id="soundKindValue" aria-live="polite">
+                  <span class="sk-name" id="soundKindName">죽음</span>
+                  <span class="sk-pos" id="soundKindPos">1 / 2</span>
+                </div>
+                <button class="sk-arrow" id="soundNext" type="button" aria-label="다음 음성 종류"></button>
+              </div>
+            </div>
           </div>
 
           <div class="panel panel-pitch">
@@ -136,7 +146,7 @@
         </div>
 
         <div class="stage-empty" id="stageEmpty">
-          <div class="empty-title">건반을 눌러 <em>단말마</em>를 연주하세요</div>
+          <div class="empty-title" id="emptyTitle">건반을 눌러 <em>단말마</em>를 연주하세요</div>
           <div class="ornament" aria-hidden="true"><span></span></div>
           <div class="empty-keys" aria-hidden="true">
             <div class="kbrow"><kbd>Q</kbd><kbd>2</kbd><kbd>W</kbd><kbd>3</kbd><kbd>E</kbd><kbd>R</kbd><kbd>5</kbd><kbd>T</kbd><kbd>…</kbd></div>
@@ -278,7 +288,7 @@
         <h1 class="splash-title">SC-1998</h1>
         <p class="splash-sub">Unit Voice Piano</p>
         <div class="ornament" aria-hidden="true"><span></span></div>
-        <p class="splash-desc">단말마로 만드는 음악<br />마우스·키보드로 연주하고, MIDI 를 재생하고, 녹음해서 WAV 로 가져가세요.</p>
+        <p class="splash-desc">유닛 음성으로 만드는 음악<br />마우스·키보드로 연주하고, MIDI 를 재생하고, 녹음해서 WAV 로 가져가세요.</p>
         <button class="btn btn-primary btn-lg" id="startBtn" type="button" autofocus>시작하기</button>
         <div class="splash-progress" id="splashProgress" hidden>
           <div class="progress"><span id="splashBar"></span></div>
