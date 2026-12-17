@@ -17,7 +17,7 @@ export interface DemoSong {
 export const DEMO_SONGS: readonly DemoSong[] = [
   {
     title: '최종귀축 여동생 플랑도르 S',
-    shortTitle: '플랑도르 S (피아노)',
+    shortTitle: '플랑도르 S',
     file: 'demo/flandre-s-piano.mid',
   },
 ];

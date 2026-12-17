@@ -16,13 +16,11 @@ export interface SoundKindDef {
   label: string;
   /** 언제 나오는 소리인지 */
   desc: string;
-  /** 무대 안내 문구 「건반을 눌러 ○○를 연주하세요」의 ○○와 조사 */
-  stage: [word: string, particle: string];
 }
 
 export const SOUND_KINDS: Record<SoundKind, SoundKindDef> = {
-  death: { label: '죽음', desc: '유닛이 죽을 때 내는 단말마', stage: ['단말마', '를'] },
-  yes: { label: '명령', desc: '유닛에게 이동·공격을 명령할 때 나오는 대답', stage: ['명령 음성', '을'] },
+  death: { label: '죽음', desc: '유닛이 죽을 때 내는 단말마' },
+  yes: { label: '명령', desc: '유닛에게 이동·공격을 명령할 때 나오는 대답' },
 };
 
 export const EDITIONS: Record<SampleEdition, { label: string; title: string }> = {

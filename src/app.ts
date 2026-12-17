@@ -2,7 +2,7 @@ import { DspClient } from './audio/dsp/client';
 import { AudioEngine } from './audio/engine';
 import { renderToWav, type RenderNote } from './audio/render';
 import { SampleBank, type SampleInfo, type SampleSourceKind } from './audio/sampleBank';
-import { DEFAULT_SETTINGS, roomDecaySeconds, sanitizeSettings, TIMBRE_PRESERVE, TIME_LOCK, type SoundSettings, type TimeLockMode } from './audio/settings';
+import { DEFAULT_SETTINGS, OUTPUT_TRIM, roomDecaySeconds, sanitizeSettings, TIMBRE_PRESERVE, TIME_LOCK, type SoundSettings, type TimeLockMode } from './audio/settings';
 import {
   EDITION_ORDER,
   EDITIONS,
@@ -17,6 +17,7 @@ import {
 } from './audio/voices';
 import type { BitDepth } from './audio/wav';
 import { ComputerKeyboard } from './input/computerKeyboard';
+import { MidiDeviceInput } from './input/midiDevice';
 import { DEMO_SONGS, demoIndexOf, loadDemoSong, type DemoSong } from './midi/demo';
 import { parseMidi, songFromMidi } from './midi/parser';
 import { MidiPlayer } from './midi/player';
@@ -116,7 +117,11 @@ export function bootstrap(): void {
   let bank: SampleBank | null = null;
   let bankToken = 0;
   let started = false;
+  /** 서스테인 페달: Space 키 · 화면의 SUS 고정 · 전자피아노 페달 중 하나라도 켜져 있으면 울림 유지 */
   let pedalLatched = false;
+  let pedalKey = false;
+  let pedalDevice = false;
+  const applySustain = () => engine.setSustain(pedalKey || pedalDevice || pedalLatched);
 
   const app = $('app');
   const stage = $('stage');
@@ -144,6 +149,21 @@ export function bootstrap(): void {
   for (const id of ['speedDown', 'songTrDown', 'octDown', 'velDown']) setIcon(id, icons.minus(12));
   for (const id of ['speedUp', 'songTrUp', 'octUp', 'velUp']) setIcon(id, icons.plus(12));
   $('recBtn').title = '연주 녹음 시작 / 정지';
+
+  /* ───────────── 상단 바 자동 숨김 ─────────────
+   * 마우스를 화면 맨 위 가까이(REVEAL_Y) 가져가면 상단 바가 내려오고, 상단 바 아래로 벗어나면 다시 숨습니다.
+   * 숨기는 조건(마우스 화면·사운드 패널 닫힘)과 모양은 CSS 가 정합니다. */
+  const topbar = document.querySelector<HTMLElement>('.topbar')!;
+  const REVEAL_Y = 24;
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (e.pointerType !== 'mouse') return;
+      if (e.clientY <= REVEAL_Y) topbar.classList.add('is-revealed');
+      else if (e.clientY > topbar.offsetHeight + 12) topbar.classList.remove('is-revealed');
+    },
+    { passive: true },
+  );
 
   /* ───────────── 건반 · 시각화 ───────────── */
   const layout = new KeyLayout();
@@ -179,11 +199,18 @@ export function bootstrap(): void {
       if (ready()) engine.noteOn(key, midi, vel, 'keyboard');
     },
     noteOff: (key) => engine.noteOff(key),
-    sustain: (on) => engine.setSustain(on || pedalLatched),
+    sustain: (on) => {
+      pedalKey = on;
+      applySustain();
+    },
     togglePlay: () => togglePlay(),
     panic: () => {
       keyboard.releasePointers();
+      device.releaseAll();
       pedalLatched = false;
+      pedalKey = false;
+      pedalDevice = false;
+      $('pedalInd').classList.remove('is-latched');
       engine.panic();
     },
     changed: () => {
@@ -197,6 +224,43 @@ export function bootstrap(): void {
   ckb.base = prefs.kbBase;
   ckb.velocity = prefs.kbVelocity;
   ckb.attach();
+
+  /* ───────────── 전자피아노 (Web MIDI) ─────────────
+   * 따로 켜는 버튼 없이, 연결된 전자피아노를 저절로 알아보고 마우스·컴퓨터 키보드와 함께 연주합니다.
+   * 「시작하기」를 누를 때 브라우저가 MIDI 장치 사용을 한 번 묻고, 허락하면 그 뒤로 꽂는 장치도 바로 받습니다.
+   * 이미 허락한 사이트면 묻지 않고 앱을 열 때부터 듣습니다. 거절하면 다시 묻지 않습니다. */
+  let deviceHintShown = false;
+  const device = new MidiDeviceInput({
+    noteOn: (key, midi, vel) => {
+      if (ready()) engine.noteOn(key, midi, vel, 'device');
+      else if (!deviceHintShown) {
+        deviceHintShown = true;
+        toast('「시작하기」를 누르면 전자피아노로 연주할 수 있습니다.');
+      }
+    },
+    noteOff: (key) => engine.noteOff(key),
+    sustain: (on) => {
+      pedalDevice = on;
+      applySustain();
+    },
+    changed: () => {},
+    plugged: (kind, d) => {
+      if (kind === 'connected') toast(`${d.name} 연결됨 · 전자피아노로 연주할 수 있습니다`, { kind: 'success' });
+      else if (kind === 'disconnected') toast(`${d.name} 연결이 끊겼습니다.`);
+      else toast(`${d.name} 을(를) 열지 못했습니다. 다른 음악 프로그램이 쓰고 있으면 닫은 뒤 케이블을 다시 꽂아 주세요.`, { kind: 'error', duration: 9000 });
+    },
+  });
+
+  /** 「시작하기」 뒤에 부름: 아직이면 장치 사용을 요청하고, 이미 연결된 장치를 알림 */
+  async function listenDevices(): Promise<void> {
+    if (device.status === 'off') await device.enable();
+    if (device.status !== 'ready') return;
+    const names = device.devices.filter((d) => !d.busy).map((d) => d.name);
+    if (names.length) toast(`${names.join(', ')} 연결됨 · 전자피아노로 연주할 수 있습니다`, { kind: 'success' });
+  }
+  void MidiDeviceInput.permitted().then((ok) => {
+    if (ok) void device.enable();
+  });
 
   const liveIds = new Map<string, number>();
   engine.onNote((e) => {
@@ -254,8 +318,6 @@ export function bootstrap(): void {
   function applyTheme(): void {
     $('voiceChipGlyph').innerHTML = unitGlyph[voice.race];
     $('voiceChipName').textContent = voice.name;
-    const [word, particle] = SOUND_KINDS[currentSound().kind].stage;
-    $('emptyTitle').innerHTML = `건반을 눌러 <em>${esc(word)}</em>${particle} 연주하세요`;
     drawWave();
   }
 
@@ -855,7 +917,7 @@ export function bootstrap(): void {
   $('velUp').addEventListener('click', () => ckb.setVelocity(ckb.velocity + 0.05));
   $('pedalInd').addEventListener('click', () => {
     pedalLatched = !pedalLatched;
-    engine.setSustain(pedalLatched);
+    applySustain();
     $('pedalInd').classList.toggle('is-latched', pedalLatched);
   });
 
@@ -1067,6 +1129,7 @@ export function bootstrap(): void {
               <li><kbd>Space</kbd> 서스테인 페달 (누르고 있는 동안) · 화면의 <b>SUS</b> 클릭 시 고정</li>
               <li>마우스·터치: 건반 <b>아래쪽</b>을 누를수록 세게, 누른 채 미끄러지면 글리산도</li>
               <li><kbd>Esc</kbd> 모든 소리 끄기</li>
+              <li><b>전자피아노</b> — USB 로 연결하면 저절로 알아보고, 건반 세기와 페달까지 그대로 연주됩니다. 처음 한 번 MIDI 장치 사용을 허용해 주세요 (Chrome·Edge)</li>
             </ul>
           </section>
           <section>
@@ -1135,7 +1198,13 @@ export function bootstrap(): void {
 
   /* ───────────── 시작 화면 ───────────── */
   const startBtn = $<HTMLButtonElement>('startBtn');
+  // 「시작하기」 버튼 소리: 스타크래프트 메뉴의 배틀넷 화면 버튼 소리(리마스터). 페이지를 열 때 미리 받아 둡니다.
+  // 오디오 엔진을 켜기 전에 울려야 하므로 Web Audio 대신 <audio> 로 재생하고, 파일이 없으면 조용히 넘어갑니다.
+  const startClick = new Audio(`${import.meta.env.BASE_URL}samples/menu-click.wav`);
+  startClick.preload = 'auto';
+  startClick.volume = OUTPUT_TRIM;
   startBtn.addEventListener('click', async () => {
+    startClick.play().catch(() => {});
     startBtn.disabled = true;
     $('splashProgress').hidden = false;
     const bar = $('splashBar');
@@ -1152,6 +1221,7 @@ export function bootstrap(): void {
       await loadVoice(progress);
       started = true;
       progress(1, '준비 완료');
+      void listenDevices();
       const splash = $('splash');
       splash.classList.add('is-leaving');
       setTimeout(() => splash.remove(), 700);

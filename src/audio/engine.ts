@@ -1,8 +1,8 @@
 import { Instrument, type NoteControl, type Voice } from './instrument';
 import type { SampleBank } from './sampleBank';
-import { DEFAULT_SETTINGS, type SoundSettings } from './settings';
+import { DEFAULT_SETTINGS, OUTPUT_TRIM, type SoundSettings } from './settings';
 
-/** 음이 들어온 경로. 'device' 는 추후 Web MIDI(전자피아노) 연동용 */
+/** 음이 들어온 경로. 'device' 는 Web MIDI 로 연결한 전자피아노 (src/input/midiDevice.ts) */
 export type NoteSource = 'keyboard' | 'mouse' | 'song' | 'device';
 
 export interface NoteEvent {
@@ -25,7 +25,7 @@ interface Held {
 
 /**
  * 실시간 연주 엔진.
- * 모든 입력(컴퓨터 키보드, 마우스/터치, MIDI 파일, 추후 MIDI 장치)은 이 클래스를 통해 소리를 냅니다.
+ * 모든 입력(컴퓨터 키보드, 마우스/터치, MIDI 파일, 전자피아노)은 이 클래스를 통해 소리를 냅니다.
  * - noteOn/noteOff: 누르고 있는 동안 울리는 실시간 입력 (key 는 입력 장치별 고유 식별자)
  * - scheduleNote: 시작 시각과 길이를 미리 아는 음 (MIDI 파일 재생)
  */
@@ -55,7 +55,9 @@ export class AudioEngine {
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     this.ctx = ctx;
     const inst = new Instrument(ctx, null, this.settings, true);
-    inst.output.connect(ctx.destination);
+    // 스피커 앞에서 앱 전체 출력 비율을 곱합니다. 레벨 미터는 그 앞(볼륨 노브까지 반영)을 봅니다.
+    const trim = new GainNode(ctx, { gain: OUTPUT_TRIM });
+    inst.output.connect(trim).connect(ctx.destination);
     const split = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
     const l = new AnalyserNode(ctx, { fftSize: 1024, smoothingTimeConstant: 0 });
     const r = new AnalyserNode(ctx, { fftSize: 1024, smoothingTimeConstant: 0 });
@@ -96,6 +98,8 @@ export class AudioEngine {
     const inst = this.instrument;
     const ctx = this.ctx;
     if (!inst || !ctx) return;
+    // 운영체제가 오디오 출력을 바꾸거나 잠자기에서 깨어나 멈춘 경우 다시 켬 (이미 한 번 시작한 페이지라 허용됨)
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     if (this.held.has(key)) this.noteOff(key);
     // 페달로 유지 중인 같은 음을 다시 치면 이전 음을 놓아줌
     for (const v of this.sustained) {

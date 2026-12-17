@@ -8,6 +8,7 @@
 | `zergling-1998.wav` | 저글링 죽음 음성 · 1998 오리지널 | 22.05 kHz · 16-bit · 모노 · 1.18초 |
 | `zergling-yes.wav` | 저글링 명령 음성 · 리마스터 | 44.1 kHz · 16-bit · 모노 · 1.35초 |
 | `zergling-yes-1998.wav` | 저글링 명령 음성 · 1998 오리지널 | 22.05 kHz · 16-bit · 모노 · 1.35초 |
+| `menu-click.wav` | 「시작하기」 버튼 소리 · 리마스터 | 44.1 kHz · 16-bit · 스테레오 · 2.27초 |
 | `zealot.wav` · `zealot-1998.wav` | 질럿 — 추후 지원 | |
 | `marine.wav` · `marine-1998.wav` | 마린 — 추후 지원 | |
 
@@ -17,6 +18,7 @@
 
 - 죽음 음성: `sound/zerg/zergling/zzedth00.wav` (1998 판은 `SD/` 아래 같은 경로)
 - 명령 음성: `sound/zerg/zergling/zzeyes02.wav` — 저글링에게 이동·공격을 시킬 때 나오는 대답 네 가지 중 세 번째 (1998 판은 `SD/` 아래 같은 경로)
+- 시작하기 버튼 소리: `sound/glue/bnetclick.wav` — 메뉴의 배틀넷 화면에서 버튼을 누를 때 나는 소리 (리마스터 판)
 
 다시 꺼내거나 다른 유닛을 꺼내려면 저장소 루트에서:
 
@@ -24,7 +26,7 @@
 python tools/extract_sc1_sounds.py "<스타크래프트 설치 폴더>" --units zergling zealot marine
 ```
 
-`--sounds death yes` 로 꺼낼 음성 종류를 고를 수 있습니다(기본은 둘 다).
+`--sounds death yes` 로 꺼낼 음성 종류를 고를 수 있습니다(기본은 둘 다). `--ui` 를 붙이면 시작하기 버튼 소리도 꺼냅니다.
 
 새 파일을 저장소에 넣으려면 `.gitignore` 에 `!public/samples/<파일>` 줄을 추가하세요.
 

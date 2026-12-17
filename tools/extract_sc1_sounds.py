@@ -4,10 +4,12 @@
     python tools/extract_sc1_sounds.py "A:/블리자드/StarCraft"
     python tools/extract_sc1_sounds.py "C:/Program Files (x86)/StarCraft" --units zergling zealot marine
     python tools/extract_sc1_sounds.py "A:/블리자드/StarCraft" --sounds death yes
+    python tools/extract_sc1_sounds.py "A:/블리자드/StarCraft" --ui
 
 - 게임 폴더는 읽기만 합니다. 설치본을 바꾸지 않습니다.
 - 음성 종류: death(죽음) → <unit>.wav, yes(명령을 받았을 때의 대답) → <unit>-yes.wav.
 - 종류마다 두 판을 만듭니다: 리마스터(44.1 kHz)와 오리지널(파일 이름 끝에 -1998, 22.05 kHz).
+- --ui: 화면 효과음(시작하기 버튼 소리)을 리마스터 판으로만 꺼냅니다.
 - 표준 라이브러리만 씁니다 (Python 3.9+).
 
 CASC 저장소 구조: .build.info → 빌드 설정(root, encoding 키) → data/*.idx 로 EKey 위치 조회
@@ -27,6 +29,8 @@ UNITS = {
     'marine': {'death': 'sound/terran/marine/tmadth00.wav'},
 }
 SOUND_SUFFIX = {'death': '', 'yes': '-yes'}
+# 화면 효과음 → 게임 데이터 안의 경로 (리마스터 판만). menu-click: 배틀넷 화면에서 버튼을 누를 때의 소리
+UI_SOUNDS = {'menu-click': 'sound/glue/bnetclick.wav'}
 EDITIONS = {'': '', '-1998': 'SD/'}  # 파일 접미사 → root 경로 접두사
 
 
@@ -157,6 +161,7 @@ def main():
     ap.add_argument('install', help='스타크래프트 설치 폴더 (.build.info 가 있는 곳)')
     ap.add_argument('--units', nargs='+', default=['zergling'], choices=sorted(UNITS))
     ap.add_argument('--sounds', nargs='+', default=sorted(SOUND_SUFFIX), choices=sorted(SOUND_SUFFIX))
+    ap.add_argument('--ui', action='store_true', help='화면 효과음(시작하기 버튼 소리)도 꺼냅니다')
     ap.add_argument('--out', default=os.path.join(os.path.dirname(__file__), '..', 'public', 'samples'))
     args = ap.parse_args()
 
@@ -175,6 +180,14 @@ def main():
                 with open(out, 'wb') as f:
                     f.write(data)
                 print('%-44s → %s (%d bytes)' % (prefix + path, out, len(data)))
+    for name, path in (UI_SOUNDS.items() if args.ui else ()):
+        data = casc.read(path)
+        if data[:4] != b'RIFF' or data[8:12] != b'WAVE':
+            sys.exit('%s 이(가) WAV 가 아닙니다' % path)
+        out = os.path.normpath(os.path.join(args.out, name + '.wav'))
+        with open(out, 'wb') as f:
+            f.write(data)
+        print('%-44s → %s (%d bytes)' % (path, out, len(data)))
 
 
 if __name__ == '__main__':

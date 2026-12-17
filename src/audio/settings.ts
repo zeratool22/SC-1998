@@ -2,6 +2,12 @@ export type TimeLockMode = 'hybrid' | 'natural';
 
 export const TIME_LOCK: Record<TimeLockMode, number> = { hybrid: 0.55, natural: 1 };
 
+/**
+ * 앱 전체 출력 비율 (0.5 = −6 dB) — 스피커로 나가는 모든 소리(연주·재생·시작하기 버튼 소리)에 곱합니다.
+ * 볼륨 노브는 그 앞에서 그대로 작동하고, 내보내는 WAV 파일에는 적용하지 않습니다.
+ */
+export const OUTPUT_TRIM = 0.5;
+
 /** 세기(벨로시티) 민감도 — 화면에서 조절하지 않는 고정값 */
 export const VELOCITY_SENS = 0.55;
 /** 음색 윤곽 보존 정도 0..1 — 화면에서 조절하지 않는 고정값 */
