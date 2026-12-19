@@ -8,8 +8,8 @@ export type VoiceId = 'zergling' | 'zealot' | 'marine';
 /** 같은 원본 음성의 두 판 */
 export type SampleEdition = 'remastered' | 'classic';
 
-/** 유닛 음성 종류: 죽을 때의 단말마 / 명령을 내렸을 때의 대답 */
-export type SoundKind = 'death' | 'yes';
+/** 유닛 음성 종류: 죽을 때의 단말마 / 명령을 내렸을 때의 대답 / 공격이 맞을 때 나는 소리 */
+export type SoundKind = 'death' | 'yes' | 'hit';
 
 export interface SoundKindDef {
   /** 짧은 이름 (VOICE 패널의 ▲▼ 버튼 사이·상단 칩) */
@@ -21,6 +21,7 @@ export interface SoundKindDef {
 export const SOUND_KINDS: Record<SoundKind, SoundKindDef> = {
   death: { label: '죽음', desc: '유닛이 죽을 때 내는 단말마' },
   yes: { label: '명령', desc: '유닛에게 이동·공격을 명령할 때 나오는 대답' },
+  hit: { label: '적중', desc: '유닛의 공격이 상대에게 맞을 때 나는 소리' },
 };
 
 export const EDITIONS: Record<SampleEdition, { label: string; title: string }> = {
@@ -46,6 +47,8 @@ export interface VoiceSound {
   bundled: Partial<Record<SampleEdition, BundledSample>>;
   /** 원본 게임 데이터 안의 경로 (참고용) */
   originalHint: string;
+  /** 음색 윤곽 보존 정도 0..1. 비우면 settings.ts 의 TIMBRE_PRESERVE */
+  timbre?: number;
 }
 
 export interface VoiceDef {
@@ -103,12 +106,20 @@ export const VOICES: Record<VoiceId, VoiceDef> = {
     nameKo: '질럿',
     race: 'Protoss',
     raceKo: '프로토스',
-    available: false,
+    available: true,
     sounds: [
       {
-        kind: 'death',
-        bundled: { remastered: { file: 'samples/zealot.wav' }, classic: { file: 'samples/zealot-1998.wav' } },
-        originalHint: 'sound/protoss/zealot/pzedth00.wav',
+        kind: 'hit',
+        // 사이오닉 칼날이 상대에게 맞는 0.6초짜리 타격음. 60~250 Hz 의 '쿵'(가장 강한 봉우리 70.7 Hz, C#2 +38¢)과
+        // 2~16 kHz 의 금속성 '칭'(가장 강한 봉우리 4710 Hz, D8 +4¢)으로 이루어짐(두 판 동일).
+        // 두 봉우리의 가운데인 D4 −30¢ 를 기준음으로 써서, 어느 건반이든 두 성분이 모두 건반과 같은 음이름(±35¢)에 듦.
+        bundled: {
+          remastered: { file: 'samples/zealot-hit.wav', root: 61.7 },
+          classic: { file: 'samples/zealot-hit-1998.wav', root: 61.7 },
+        },
+        originalHint: 'sound/protoss/zealot/pzehit00.wav',
+        // 음정은 '쿵'이 맡아 보존 정도와 무관하므로, 높은 건반에서도 '칭'이 남도록 포락선을 끝까지 되돌림.
+        timbre: 1,
       },
     ],
     defaultRoot: 64,

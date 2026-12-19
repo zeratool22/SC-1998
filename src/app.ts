@@ -510,7 +510,7 @@ export function bootstrap(): void {
       pitch: prep.pitch,
     };
     progress(0.3, '건반별 사운드 뱅크 생성 중');
-    return SampleBank.build(dsp, info, prep.channels, sr, zoneOptions(), (p) =>
+    return SampleBank.build(dsp, info, prep.channels, sr, zoneOptions(def), (p) =>
       progress(0.3 + p * 0.7, `건반별 사운드 뱅크 생성 중 · ${Math.round(p * 100)}%`),
     );
   }
@@ -541,7 +541,7 @@ export function bootstrap(): void {
     const ctx = engine.ctx!;
     const def = voice;
     const token = ++bankToken;
-    const cached = bankCache.get(bankKey(def.id, voiceSound(def, prefs.voiceSound).kind, prefs.edition, zoneOptions().timeLock));
+    const cached = bankCache.get(bankKey(def.id, voiceSound(def, prefs.voiceSound).kind, prefs.edition, zoneOptions(def).timeLock));
     if (cached) {
       installBank(cached);
       return;
@@ -558,7 +558,11 @@ export function bootstrap(): void {
     if (token === bankToken) installBank(nb);
   }
 
-  const zoneOptions = () => ({ timeLock: TIME_LOCK[S.timeLock], timbre: TIMBRE_PRESERVE });
+  /** 존 생성 옵션. 음색 보존 정도는 음성마다 정할 수 있고, 정하지 않았으면 기본값을 씁니다. */
+  const zoneOptions = (def: VoiceDef = voice) => ({
+    timeLock: TIME_LOCK[S.timeLock],
+    timbre: voiceSound(def, prefs.voiceSound).timbre ?? TIMBRE_PRESERVE,
+  });
 
   async function rebuildBank(): Promise<void> {
     if (!bank) return;
