@@ -1491,15 +1491,14 @@ em {
 }
 .track {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 11px;
+  gap: 0 8px;
   width: 100%;
-  padding: 8px 10px 8px 12px;
+  padding: 4px 6px 4px 4px;
   border-radius: 12px;
   border: 1px solid var(--line);
   background: rgba(12, 20, 51, 0.45);
-  text-align: left;
-  cursor: pointer;
   transition:
     background 0.15s,
     border-color 0.15s,
@@ -1508,6 +1507,75 @@ em {
 .track:hover {
   border-color: var(--hair-soft);
   background: rgba(226, 190, 106, 0.05);
+}
+.track-hit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 4px 4px 4px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.track-meta em {
+  font-style: normal;
+  color: var(--cyan-light);
+}
+/* 트랙마다 고르는 유닛 소리 (유닛 소리 섞기) */
+.track-sound {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.track-sound-glyph {
+  position: absolute;
+  left: 9px;
+  width: 13px;
+  height: 13px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+.track-sound-glyph svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.track-sound select {
+  width: 112px;
+  height: 26px;
+  padding: 0 22px 0 27px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23d3d9ea' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E")
+      no-repeat right 9px center,
+    rgba(9, 15, 38, 0.5);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  appearance: none;
+  cursor: pointer;
+}
+.track-sound select:hover {
+  border-color: var(--hair);
+}
+.track-sound select option {
+  background: var(--surface);
+  color: var(--text);
+}
+.track.has-sound .track-sound select {
+  border-color: var(--hair);
+  color: var(--gold-light);
+  background-color: rgba(226, 190, 106, 0.08);
+}
+.track.has-sound .track-sound-glyph {
+  color: var(--gold);
 }
 .track-dot {
   flex: none;
@@ -1535,10 +1603,103 @@ em {
   color: var(--text-3);
 }
 .track-eye {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
   color: var(--text-2);
+  cursor: pointer;
+}
+.track-eye:hover {
+  color: var(--text);
 }
 .track.is-muted {
   opacity: 0.45;
+}
+
+/* 트랙 음량 페이더 — 트랙 줄 아랫단, 이름 줄에 맞춰 들여 씀 */
+.track-fader {
+  flex: 1 0 100%;
+  margin: -2px 0 3px;
+  padding-left: 28px;
+}
+.fader {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 18px;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  border-radius: 6px;
+}
+.fader:focus-visible {
+  outline-offset: 1px;
+}
+.fader-rail {
+  position: relative;
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(179, 188, 214, 0.16);
+}
+.fader-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(95, 214, 242, 0.35), var(--cyan));
+}
+.fader.is-changed .fader-fill {
+  background: linear-gradient(90deg, rgba(226, 190, 106, 0.35), var(--gold));
+}
+/* 0 dB 자리 표시 */
+.fader-home {
+  position: absolute;
+  top: -3px;
+  width: 1px;
+  height: 9px;
+  margin-left: -0.5px;
+  background: rgba(211, 217, 234, 0.35);
+}
+.fader-knob {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  margin: -5.5px 0 0 -5.5px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, var(--cyan-light), var(--cyan));
+  box-shadow: 0 0 0 2px rgba(4, 7, 20, 0.85), 0 0 8px rgba(95, 214, 242, 0.45);
+  transition: transform 0.12s;
+}
+.fader.is-changed .fader-knob {
+  background: linear-gradient(135deg, var(--gold-light), var(--gold));
+  box-shadow: 0 0 0 2px rgba(4, 7, 20, 0.85), 0 0 8px rgba(226, 190, 106, 0.45);
+}
+.fader:hover .fader-knob,
+.fader.is-dragging .fader-knob {
+  transform: rotate(45deg) scale(1.2);
+}
+.fader.is-silent .fader-knob {
+  background: var(--text-3);
+  box-shadow: 0 0 0 2px rgba(4, 7, 20, 0.85);
+}
+.fader-value {
+  flex: none;
+  width: 50px;
+  font: 500 10.5px var(--mono);
+  color: var(--text-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.fader.is-changed .fader-value {
+  color: var(--gold-light);
 }
 .track.is-muted .track-dot {
   filter: grayscale(1);

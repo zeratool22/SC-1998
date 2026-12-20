@@ -142,12 +142,16 @@ type HoldableParam = AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioPa
  * 실시간 연주용 AudioContext 와 WAV 렌더링용 OfflineAudioContext 에서 똑같이 동작하므로
  * 내보낸 파일이 들리는 소리와 동일합니다.
  *
- * 보이스: source → (벨로시티 로우패스) → env → choke → panner → bus
+ * 보이스: source → (벨로시티 로우패스) → env → choke → panner → (트랙 음량) → bus
  * 마스터: bus → EQ(저역/프레즌스/고역) → [dry | convolver → wet] → glue 컴프 → volume → 리미터 → output
  */
 export class Instrument {
   readonly output: GainNode;
   bank: SampleBank | null;
+  /**
+   * 곡의 트랙마다 따로 고른 사운드 뱅크(유닛 소리 섞기). 여기 없는 트랙과 건반 연주는 bank 를 씁니다.
+   */
+  trackBanks: ReadonlyMap<number, SampleBank> = new Map();
   settings: SoundSettings;
 
   private readonly bus: GainNode;
@@ -161,6 +165,9 @@ export class Instrument {
   private readonly master: GainNode;
   private readonly limiter: DynamicsCompressorNode;
   private voices: Voice[] = [];
+  /** 곡의 트랙마다 둔 음량 노드(트랙 페이더). 처음 그 트랙의 음이 울릴 때 만듭니다 */
+  private readonly trackBus = new Map<number, GainNode>();
+  private readonly trackGain = new Map<number, number>();
   private roomKey = -1;
   private roomTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -224,6 +231,40 @@ export class Instrument {
     return roomDecaySeconds(this.settings.roomSize) + this.settings.release + 0.3;
   }
 
+  /**
+   * 트랙 음량(배율, 1 = 그대로). 이미 울리고 있는 음에도 바로 적용됩니다.
+   * 건반 연주처럼 트랙이 없는 음에는 쓰이지 않습니다.
+   */
+  setTrackGain(track: number, gain: number, immediate = false): void {
+    this.trackGain.set(track, gain);
+    const node = this.trackBus.get(track);
+    if (!node) return;
+    if (immediate) node.gain.value = gain;
+    else node.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.02);
+  }
+
+  /** 트랙 음량을 모두 1 로 */
+  resetTrackGains(): void {
+    for (const t of [...this.trackGain.keys()]) this.setTrackGain(t, 1);
+    this.trackGain.clear();
+  }
+
+  private destinationFor(track: number | undefined): AudioNode {
+    if (track === undefined) return this.bus;
+    let node = this.trackBus.get(track);
+    if (!node) {
+      node = new GainNode(this.ctx, { gain: this.trackGain.get(track) ?? 1 });
+      node.connect(this.bus);
+      this.trackBus.set(track, node);
+    }
+    return node;
+  }
+
+  /** 이 트랙의 음이 쓸 사운드 뱅크 */
+  bankFor(track: number | undefined): SampleBank | null {
+    return (track !== undefined ? this.trackBanks.get(track) : undefined) ?? this.bank;
+  }
+
   private velocityGain(v: number): number {
     const exponent = 0.45 + VELOCITY_SENS * 2.1;
     return 0.04 + 0.96 * Math.pow(v, exponent);
@@ -248,7 +289,7 @@ export class Instrument {
     ctl: NoteControl = {},
     offset = 0,
   ): Voice | null {
-    const bank = this.bank;
+    const bank = this.bankFor(ctl.track);
     if (!bank) return null;
     const skipped = offset > 0 ? bentSeconds(ctl, offset) : 0;
     ctl = controlFrom(ctl, offset);
@@ -264,7 +305,7 @@ export class Instrument {
     // 이어 울릴 음의 샘플이 이미 끝났으면 건너뜀
     const sampleOffset = skipped * rate;
     if (sampleOffset >= buffer.duration) return null;
-    const peak = this.velocityGain(vel);
+    const peak = this.velocityGain(vel) * bank.levelTrim;
 
     // 피치 벤드는 재생 속도로 옮김 (detune, 센트) — 샘플러답게 길이와 음색도 그만큼 함께 변함
     const cents = ctl.bend ?? 0;
@@ -317,7 +358,7 @@ export class Instrument {
     }
     tail.connect(choke);
     choke.connect(pan);
-    pan.connect(this.bus);
+    pan.connect(this.destinationFor(ctl.track));
 
     env.gain.setValueAtTime(0, t);
     env.gain.linearRampToValueAtTime(peak, t + (offset > 0 ? RESUME_FADE : ATTACK));

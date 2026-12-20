@@ -3,7 +3,7 @@ import type { SampleBank } from './sampleBank';
 import { roomDecaySeconds, type SoundSettings } from './settings';
 import { encodeWav, normalizePeak, type BitDepth } from './wav';
 
-/** 렌더링할 음. MIDI 파일에서 온 음은 음량·피치 벤드·팬·반 페달 정보(NoteControl)도 함께 */
+/** 렌더링할 음. MIDI 파일에서 온 음은 음량·피치 벤드·팬·반 페달 정보와 트랙 번호(NoteControl)도 함께 */
 export interface RenderNote extends NoteControl {
   midi: number;
   velocity: number;
@@ -16,6 +16,10 @@ export interface RenderOptions {
   bitDepth: BitDepth;
   normalize: boolean;
   onProgress?: (p: number) => void;
+  /** 트랙마다 고른 사운드 뱅크(유닛 소리 섞기). 여기 없는 트랙은 bank */
+  trackBanks?: ReadonlyMap<number, SampleBank>;
+  /** 트랙 음량(배율, 트랙 페이더). 여기 없는 트랙은 1 */
+  trackGains?: ReadonlyMap<number, number>;
 }
 
 const LEAD = 0.03;
@@ -33,10 +37,12 @@ export async function renderToWav(
 ): Promise<{ wav: ArrayBuffer; duration: number }> {
   if (!notes.length) throw new Error('렌더링할 음이 없습니다');
   const sorted = [...notes].sort((a, b) => a.time - b.time);
+  const trackBanks = opts.trackBanks ?? new Map<number, SampleBank>();
+  const bankOf = (n: RenderNote) => (n.track !== undefined ? trackBanks.get(n.track) : undefined) ?? bank;
   let end = 0;
   for (const n of sorted) {
     // 피치 벤드로 내려가면 샘플이 느리게 재생돼 그만큼 길어짐
-    const natural = bank.noteLength(n.midi + settings.transpose) / 2 ** (lowestBend(n) / 1200);
+    const natural = bankOf(n).noteLength(n.midi + settings.transpose) / 2 ** (lowestBend(n) / 1200);
     const held = settings.oneShot ? natural : Math.min(natural, n.duration + (settings.release + (n.releaseExtra ?? 0)) * 1.2);
     end = Math.max(end, n.time + held);
   }
@@ -46,6 +52,8 @@ export async function renderToWav(
 
   const ctx = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate: opts.sampleRate });
   const inst = new Instrument(ctx, bank, settings, false);
+  inst.trackBanks = trackBanks;
+  for (const [t, g] of opts.trackGains ?? []) inst.setTrackGain(t, g, true);
   inst.output.connect(ctx.destination);
 
   let idx = 0;

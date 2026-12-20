@@ -26,6 +26,7 @@ import { writeMidi } from './midi/writer';
 import { Recorder, songFromTake, type Take } from './recorder';
 import { loadJSON, loadTakes, saveJSON, saveTakes } from './storage';
 import { rgba } from './ui/color';
+import { createFader } from './ui/fader';
 import { icons, unitGlyph } from './ui/icons';
 import { HAND_COLORS, isHandSplit, noteColor, THEME } from './ui/theme';
 import { autoRange, KEY_RANGES, KeyLayout } from './ui/keyLayout';
@@ -469,8 +470,8 @@ export function bootstrap(): void {
 
   /* ───────────── 샘플 로딩 ───────────── */
   /** 함께 들어 있는 원본 음성. 고른 판이 없으면 다른 판을 씁니다. */
-  async function fetchBundled(def: VoiceDef, ctx: AudioContext): Promise<RawSample | null> {
-    const sound = voiceSound(def, prefs.voiceSound);
+  async function fetchBundled(def: VoiceDef, kind: SoundKind, ctx: AudioContext): Promise<RawSample | null> {
+    const sound = voiceSound(def, kind);
     const order = [prefs.edition, ...EDITION_ORDER.filter((e) => e !== prefs.edition)];
     for (const edition of order) {
       const entry = sound.bundled[edition];
@@ -494,7 +495,7 @@ export function bootstrap(): void {
     return null;
   }
 
-  async function buildBank(def: VoiceDef, raw: RawSample, progress: ProgressFn): Promise<SampleBank> {
+  async function buildBank(def: VoiceDef, kind: SoundKind, raw: RawSample, progress: ProgressFn): Promise<SampleBank> {
     const sr = engine.ctx!.sampleRate;
     progress(0.2, '샘플 분석 중 · 음높이 감지');
     const prep = await dsp.prepare(raw.channels, sr);
@@ -510,73 +511,190 @@ export function bootstrap(): void {
       pitch: prep.pitch,
     };
     progress(0.3, '건반별 사운드 뱅크 생성 중');
-    return SampleBank.build(dsp, info, prep.channels, sr, zoneOptions(def), (p) =>
+    return SampleBank.build(dsp, info, prep.channels, sr, zoneOptions(def, kind), (p) =>
       progress(0.3 + p * 0.7, `건반별 사운드 뱅크 생성 중 · ${Math.round(p * 100)}%`),
     );
   }
 
+  /** 존 생성 옵션. 음색 보존 정도는 음성마다 정할 수 있고, 정하지 않았으면 기본값을 씁니다. */
+  const zoneOptions = (def: VoiceDef = voice, kind: SoundKind = prefs.voiceSound) => ({
+    timeLock: TIME_LOCK[S.timeLock],
+    timbre: voiceSound(def, kind).timbre ?? TIMBRE_PRESERVE,
+  });
+
   /**
-   * 최근에 만든 사운드 뱅크. 음성 종류(죽음·명령)나 판을 오갈 때 몇 초씩 다시 만들지 않도록
-   * 마지막 2개까지 보관합니다(뱅크 하나에 약 16 MB).
+   * 만들어 둔 사운드 뱅크. 지금 쓰는 뱅크(연주용 하나 + 트랙마다 고른 것)는 모두 두고, 그 밖에는 최근 것 2개까지
+   * 보관합니다(뱅크 하나에 약 16 MB). 음성 종류·판을 오가거나 트랙 소리를 바꿀 때 몇 초씩 다시 만들지 않게 합니다.
+   * 키는 요청한 유닛·종류·판·피치 방식이라, 고른 판이 없어 다른 판으로 만든 뱅크도 같은 키로 찾습니다.
    */
   const bankCache = new Map<string, SampleBank>();
-  const bankKey = (voiceId: VoiceId, sound: SoundKind | undefined, edition: string | undefined, timeLock: number) =>
-    `${voiceId}|${sound ?? '-'}|${edition ?? '-'}|${timeLock}`;
-  function rememberBank(nb: SampleBank): void {
-    const k = bankKey(nb.info.voiceId, nb.info.sound, nb.info.edition, nb.options.timeLock);
-    bankCache.delete(k);
-    bankCache.set(k, nb);
-    while (bankCache.size > 2) bankCache.delete(bankCache.keys().next().value!);
+  const BANK_SPARE = 2;
+  const bankKey = (def: VoiceDef, kind: SoundKind) =>
+    `${def.id}|${voiceSound(def, kind).kind}|${prefs.edition}|${TIME_LOCK[S.timeLock]}`;
+  function rememberBank(key: string, nb: SampleBank): void {
+    bankCache.delete(key);
+    bankCache.set(key, nb);
+    const inUse = new Set<SampleBank>([nb, ...(bank ? [bank] : []), ...trackBanks.values()]);
+    let spare = [...bankCache].filter(([, b]) => !inUse.has(b)).length;
+    for (const [k, b] of bankCache) {
+      if (spare <= BANK_SPARE) break;
+      if (inUse.has(b)) continue;
+      bankCache.delete(k);
+      spare--;
+    }
+  }
+
+  /** 뱅크 만들기는 한 번에 하나씩 (워커 하나를 나눠 쓰므로) */
+  let buildChain: Promise<unknown> = Promise.resolve();
+  function queueBuild<T>(job: () => Promise<T>): Promise<T> {
+    const run = buildChain.then(job, job);
+    buildChain = run.catch(() => {});
+    return run;
+  }
+
+  /** 유닛·종류의 사운드 뱅크 — 만들어 둔 것이 있으면 그대로, 없으면 원본을 불러와 만듭니다 */
+  function getBank(def: VoiceDef, kind: SoundKind, progress: ProgressFn): Promise<SampleBank> {
+    const key = bankKey(def, kind);
+    const cached = bankCache.get(key);
+    if (cached) return Promise.resolve(cached);
+    return queueBuild(async () => {
+      const again = bankCache.get(key);
+      if (again) return again;
+      const ctx = engine.ctx!;
+      progress(0.04, '샘플을 찾는 중…');
+      let raw = await fetchBundled(def, kind, ctx);
+      if (!raw && def.synth) {
+        progress(0.12, '내장 음성 합성 중…');
+        const r = await dsp.synth(def.synth, ctx.sampleRate);
+        raw = { channels: r.channels, name: '내장 합성음 · Synth-ling', source: 'synth' };
+      }
+      if (!raw) throw new Error(`${def.nameKo} 샘플이 없습니다`);
+      const nb = await buildBank(def, kind, raw, progress);
+      rememberBank(key, nb);
+      return nb;
+    });
   }
 
   function installBank(nb: SampleBank): void {
     bank = nb;
-    rememberBank(nb);
     engine.setBank(nb);
+    rememberBank(bankKey(voice, prefs.voiceSound), nb);
     renderSampleInfo();
     readyStatus();
+    renderTracks();
   }
 
   async function loadVoice(progress: ProgressFn): Promise<void> {
-    const ctx = engine.ctx!;
-    const def = voice;
     const token = ++bankToken;
-    const cached = bankCache.get(bankKey(def.id, voiceSound(def, prefs.voiceSound).kind, prefs.edition, zoneOptions(def).timeLock));
-    if (cached) {
-      installBank(cached);
-      return;
-    }
-    progress(0.04, '샘플을 찾는 중…');
-    let raw = await fetchBundled(def, ctx);
-    if (!raw && def.synth) {
-      progress(0.12, '내장 음성 합성 중…');
-      const r = await dsp.synth(def.synth, ctx.sampleRate);
-      raw = { channels: r.channels, name: '내장 합성음 · Synth-ling', source: 'synth' };
-    }
-    if (!raw) throw new Error(`${def.nameKo} 샘플이 없습니다`);
-    const nb = await buildBank(def, raw, progress);
+    const nb = await getBank(voice, prefs.voiceSound, progress);
     if (token === bankToken) installBank(nb);
+    syncTrackBanks();
   }
-
-  /** 존 생성 옵션. 음색 보존 정도는 음성마다 정할 수 있고, 정하지 않았으면 기본값을 씁니다. */
-  const zoneOptions = (def: VoiceDef = voice) => ({
-    timeLock: TIME_LOCK[S.timeLock],
-    timbre: voiceSound(def, prefs.voiceSound).timbre ?? TIMBRE_PRESERVE,
-  });
 
   async function rebuildBank(): Promise<void> {
     if (!bank) return;
     const token = ++bankToken;
     setSampleBusy('사운드 뱅크 재생성 중…');
     try {
-      const nb = await bank.rebuild(dsp, zoneOptions(), (p) => setSampleBusy(`사운드 뱅크 재생성 중 · ${Math.round(p * 100)}%`));
+      const nb = await queueBuild(() =>
+        bank!.rebuild(dsp, zoneOptions(), (p) => setSampleBusy(`사운드 뱅크 재생성 중 · ${Math.round(p * 100)}%`)),
+      );
       if (token === bankToken) installBank(nb);
     } catch (err) {
       toast(`사운드 뱅크 생성 실패: ${errMsg(err)}`, { kind: 'error' });
     } finally {
       if (token === bankToken) setSampleBusy(null);
     }
+    syncTrackBanks();
   }
+
+  /* ───────────── 유닛 소리 섞기 (트랙별 배정) ───────────── */
+  /** 트랙에 고를 수 있는 유닛 소리. 값은 '유닛:종류' (예: 'zealot:hit') */
+  const MIX_SOUNDS = VOICE_ORDER.filter((id) => VOICES[id].available).flatMap((id) =>
+    VOICES[id].sounds.map((s) => ({ value: `${id}:${s.kind}`, def: VOICES[id], kind: s.kind, label: `${VOICES[id].nameKo} ${SOUND_KINDS[s.kind].label}` })),
+  );
+  const mixSound = (value: string | undefined) => MIX_SOUNDS.find((m) => m.value === value);
+  /** 지금 곡의 트랙 번호 → 고른 유닛 소리. 곡을 바꾸면 비웁니다(비운 트랙은 연주용 음성을 씀) */
+  const trackSounds = new Map<number, string>();
+  /** 트랙 번호 → 그 트랙이 실제로 쓰는 뱅크 (준비된 것만) */
+  let trackBanks = new Map<number, SampleBank>();
+  /** 아직 만드는 중인 트랙 소리(뱅크 키) */
+  const pendingKeys = new Set<string>();
+  /** 만들다 실패한 뱅크 키 — 같은 설정에서 다시 시도하지 않음 */
+  const failedKeys = new Set<string>();
+
+  /**
+   * 트랙 배정을 엔진에 반영합니다. 아직 없는 뱅크는 뒤에서 만들고, 다 되면 다시 반영합니다.
+   * 만드는 동안 그 트랙은 연주용 음성으로 울립니다.
+   */
+  function syncTrackBanks(): void {
+    if (!bank) {
+      renderTracks();
+      return;
+    }
+    const next = new Map<number, SampleBank>();
+    for (const [track, value] of trackSounds) {
+      const m = mixSound(value);
+      if (!m) continue;
+      const key = bankKey(m.def, m.kind);
+      const ready = bankCache.get(key);
+      if (ready) {
+        next.set(track, ready);
+        continue;
+      }
+      if (pendingKeys.has(key) || failedKeys.has(key)) continue;
+      pendingKeys.add(key);
+      getBank(m.def, m.kind, () => {})
+        .catch((err) => {
+          failedKeys.add(key);
+          toast(`${m.label} 소리를 준비하지 못했습니다: ${errMsg(err)}`, { kind: 'error' });
+        })
+        .finally(() => {
+          pendingKeys.delete(key);
+          syncTrackBanks();
+        });
+    }
+    trackBanks = next;
+    engine.setTrackBanks(next);
+    renderTracks();
+  }
+
+  function setTrackSound(track: number, value: string): void {
+    if (value) trackSounds.set(track, value);
+    else trackSounds.delete(track);
+    syncTrackBanks();
+  }
+
+  /* 트랙 음량 (트랙 줄의 페이더) — 막대 위치 u 와 배율은 gain = 2u², 가운데보다 조금 오른쪽(u = 1/√2)이 0 dB, 끝이 +6 dB */
+  const FADER_HOME = Math.SQRT1_2;
+  const faderGain = (u: number) => 2 * u * u;
+  const gainFader = (g: number) => Math.sqrt(g / 2);
+  const formatGain = (u: number) => {
+    if (u <= 0) return '−∞';
+    const db = 20 * Math.log10(faderGain(u));
+    return Math.abs(db) < 0.05 ? '0 dB' : `${db > 0 ? '+' : '−'}${Math.abs(db).toFixed(1)} dB`;
+  };
+  /** 지금 곡의 트랙 번호 → 음량 배율. 1 이 아닌 것만 둡니다. 곡을 바꾸면 비웁니다 */
+  const trackGains = new Map<number, number>();
+  /** 페이더를 끄는 동안에는 트랙 목록을 다시 그리지 않고, 끝난 뒤에 한 번 그림 */
+  let faderDragging = false;
+  let tracksStale = false;
+
+  function setTrackGain(track: number, gain: number): void {
+    if (Math.abs(gain - 1) < 1e-4) trackGains.delete(track);
+    else trackGains.set(track, gain);
+    engine.setTrackGain(track, gain);
+  }
+
+  function clearTrackMix(): void {
+    trackSounds.clear();
+    trackGains.clear();
+    engine.resetTrackGains();
+    syncTrackBanks();
+  }
+
+  /** 트랙이 실제로 섞어 쓰는 소리가 있는지 (WAV 내보내기 안내용) */
+  const mixedSoundCount = () => new Set([...trackSounds.values()].filter((v) => v !== `${voice.id}:${currentSound().kind}`)).size;
 
   $('auditionBtn').addEventListener('click', () => {
     if (!ready() || !bank) return;
@@ -693,6 +811,8 @@ export function bootstrap(): void {
   const hideEmpty = () => $('stageEmpty').classList.add('is-hidden');
 
   function setSong(song: Song): void {
+    // 트랙 번호는 곡마다 다르므로, 곡을 바꾸면 트랙 소리 배정을 비웁니다
+    if (song !== player.song) clearTrackMix();
     player.load(song);
     $('stageSong').hidden = false;
     $('stageSongKind').textContent = { file: 'MIDI', demo: 'DEMO', take: 'TAKE' }[song.source];
@@ -704,6 +824,7 @@ export function bootstrap(): void {
 
   function closeSong(): void {
     player.unload();
+    clearTrackMix();
     $('stageSong').hidden = true;
     renderSongCard();
     drawTimelineMap();
@@ -795,23 +916,55 @@ export function bootstrap(): void {
   }
 
   function renderTracks(): void {
+    if (faderDragging) {
+      tracksStale = true;
+      return;
+    }
+    tracksStale = false;
     const list = $('trackList');
     list.innerHTML = '';
     const song = player.song;
     if (!song) return;
     const handSplit = isHandSplit(song);
+    const mainLabel = `${voice.nameKo} ${SOUND_KINDS[currentSound().kind].label}`;
     for (const t of song.tracks) {
       const muted = player.muted.has(t.index);
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.className = `track${muted ? ' is-muted' : ''}`;
+      const picked = mixSound(trackSounds.get(t.index));
+      const preparing = !!picked && !trackBanks.has(t.index);
+      const row = document.createElement('div');
+      row.className = `track${muted ? ' is-muted' : ''}${picked ? ' has-sound' : ''}`;
       const dot = handSplit && !t.isDrum ? `background:linear-gradient(90deg, ${HAND_COLORS.left} 50%, ${HAND_COLORS.right} 50%)` : `background:${t.color}`;
+      const muteTitle = muted ? '클릭해서 소리 켜기' : '클릭해서 음소거';
       row.innerHTML = `
-        <span class="track-dot" style="${dot}"></span>
-        <span class="track-main"><span class="track-name">${esc(t.name)}</span><span class="track-meta">${instrumentFamily(t.program, t.isDrum)} · ${t.noteCount.toLocaleString()}음</span></span>
-        <span class="track-eye">${muted ? icons.eyeOff(15) : icons.eye(15)}</span>`;
-      row.title = muted ? '클릭해서 소리 켜기' : '클릭해서 음소거';
-      row.addEventListener('click', () => player.setMuted(t.index, !muted));
+        <button type="button" class="track-hit" title="${muteTitle}">
+          <span class="track-dot" style="${dot}"></span>
+          <span class="track-main"><span class="track-name">${esc(t.name)}</span><span class="track-meta">${instrumentFamily(t.program, t.isDrum)} · ${t.noteCount.toLocaleString()}음${preparing ? ' · <em>소리 준비 중…</em>' : ''}</span></span>
+        </button>
+        <span class="track-sound">
+          <span class="track-sound-glyph">${unitGlyph[(picked?.def ?? voice).race]}</span>
+          <select aria-label="${esc(t.name)} 트랙의 유닛 소리" title="이 트랙을 연주할 유닛 소리 · 기본은 지금 고른 음성(${esc(mainLabel)})${handSplit ? ' · 이 곡은 트랙이 하나라 곡 전체에 적용' : ''}">
+            <option value="">기본</option>
+            ${MIX_SOUNDS.map((m) => `<option value="${m.value}"${picked?.value === m.value ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}
+          </select>
+        </span>
+        <button type="button" class="track-eye" title="${muteTitle}" aria-label="${muteTitle}">${muted ? icons.eyeOff(15) : icons.eye(15)}</button>`;
+      for (const b of row.querySelectorAll('button')) b.addEventListener('click', () => player.setMuted(t.index, !muted));
+      const select = row.querySelector('select')!;
+      select.addEventListener('change', () => setTrackSound(t.index, select.value));
+      const fader = createFader({
+        value: gainFader(trackGains.get(t.index) ?? 1),
+        defaultValue: FADER_HOME,
+        format: formatGain,
+        onInput: (u) => setTrackGain(t.index, faderGain(u)),
+        onDrag: (on) => {
+          faderDragging = on;
+          if (!on && tracksStale) renderTracks();
+        },
+        label: `${t.name} 트랙 음량`,
+        title: '끌어서 이 트랙의 음량 조절 · Shift 를 누른 채 끌면 세밀하게 · 두 번 누르면 0 dB',
+      });
+      fader.classList.add('track-fader');
+      row.append(fader);
       list.append(row);
     }
   }
@@ -940,9 +1093,14 @@ export function bootstrap(): void {
     const song = player.song;
     if (!song) return;
     const notes = song.notes
-      .filter((n) => !player.muted.has(n.track))
+      .filter((n) => !player.muted.has(n.track) && trackGains.get(n.track) !== 0)
       .map((n) => ({ ...n, midi: n.midi + player.transpose }));
-    openExport(song.name, notes, `SC-1998_${voice.name}_${song.name}`);
+    if (pendingKeys.size && [...trackSounds.keys()].some((t) => !trackBanks.has(t))) {
+      toast('트랙에 고른 유닛 소리를 아직 준비하고 있습니다. 잠시 뒤에 다시 눌러 주세요.');
+      return;
+    }
+    const mixed = mixedSoundCount();
+    openExport(song.name, notes, `SC-1998_${mixed ? 'Mix' : voice.name}_${song.name}`, { banks: trackBanks, gains: trackGains });
   });
 
   /* ───────────── 녹음 ───────────── */
@@ -1038,12 +1196,21 @@ export function bootstrap(): void {
   }
 
   /* ───────────── WAV 내보내기 ───────────── */
-  function openExport(title: string, notes: RenderNote[], baseName: string): void {
+  /** trackBanks: 곡의 트랙마다 고른 유닛 소리 (곡을 내보낼 때만, 녹음 테이크는 연주용 음성 하나) */
+  function openExport(
+    title: string,
+    notes: RenderNote[],
+    baseName: string,
+    mix?: { banks: ReadonlyMap<number, SampleBank>; gains: ReadonlyMap<number, number> },
+  ): void {
     const b = bank;
     if (!started || !b) {
       toast('사운드가 아직 준비되지 않았습니다. 「시작하기」를 눌러 주세요.');
       return;
     }
+    const mixedCount = mix?.banks.size ? mixedSoundCount() : 0;
+    const voiceText = mixedCount ? `${voice.nameKo} + 트랙별 유닛 소리 ${mixedCount}종` : `${voice.nameKo} · ${SOURCE_LABEL[b.info.source]}`;
+    const gainText = mix?.gains.size ? ` · 트랙 음량 ${mix.gains.size}개 조절` : '';
     if (!notes.length) {
       toast('내보낼 음이 없습니다. 트랙이 모두 음소거되었는지 확인하세요.');
       return;
@@ -1057,7 +1224,7 @@ export function bootstrap(): void {
         <span>대상</span><b>${esc(title)}</b>
         <span>길이</span><b>약 ${formatTime(dur + 1.5)}</b>
         <span>음</span><b>${notes.length.toLocaleString()}개</b>
-        <span>음성</span><b>${voice.nameKo} · ${SOURCE_LABEL[b.info.source]}</b>
+        <span>음성</span><b>${voiceText}${gainText}</b>
         <span>형식</span><b>WAV · ${(b.sampleRate / 1000).toFixed(1)} kHz · 스테레오</b>
       </div>
       <div class="field">
@@ -1099,6 +1266,8 @@ export function bootstrap(): void {
                 sampleRate: b.sampleRate,
                 bitDepth: depth,
                 normalize,
+                trackBanks: mix?.banks,
+                trackGains: mix ? new Map(mix.gains) : undefined,
                 onProgress: (p) => {
                   bar.style.width = `${Math.round(p * 100)}%`;
                   status.textContent = `렌더링 중 · ${Math.round(p * 100)}%`;

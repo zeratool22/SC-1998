@@ -89,6 +89,20 @@ export class AudioEngine {
     if (this.instrument) this.instrument.bank = bank;
   }
 
+  /** 곡의 트랙마다 고른 사운드 뱅크(유닛 소리 섞기). 비우면 모든 트랙이 setBank 의 뱅크를 씁니다 */
+  setTrackBanks(banks: ReadonlyMap<number, SampleBank>): void {
+    if (this.instrument) this.instrument.trackBanks = banks;
+  }
+
+  /** 곡의 트랙 음량(배율). 울리고 있는 음에도 바로 적용 */
+  setTrackGain(track: number, gain: number): void {
+    this.instrument?.setTrackGain(track, gain);
+  }
+
+  resetTrackGains(): void {
+    this.instrument?.resetTrackGains();
+  }
+
   updateSettings(partial: Partial<SoundSettings>): void {
     Object.assign(this.settings, partial);
     this.instrument?.applySettings(this.settings);
