@@ -24,17 +24,25 @@ export interface ComputerKeyboardHandlers {
   changed(): void;
 }
 
+/** 글자나 화살표를 스스로 쓰는 칸 — 건반 키를 가로채지 않음 */
 function isInteractive(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
   if (t.isContentEditable) return true;
-  return ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) && (t as HTMLInputElement).type !== 'range';
+  return ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) && !['range', 'checkbox'].includes((t as HTMLInputElement).type);
 }
+
+/** Space 로 누르는 버튼·체크 상자 (Tab 으로 옮겨 와 있을 때) */
+const isPressable = (t: EventTarget | null): boolean => t instanceof HTMLButtonElement || (t instanceof HTMLInputElement && t.type === 'checkbox');
 
 export class ComputerKeyboard {
   /** 아랫줄 Z 에 해당하는 MIDI 음 (기본 C3) */
   base = 48;
   velocity = 0.8;
+  /** 끄면 어떤 키에도 반응하지 않음 (시작 화면·열린 창 뒤에서) */
   enabled = true;
+  /** 기준 옥타브의 아래 한계 */
+  minBase = 12;
+  private pedal = false;
   private down = new Set<string>();
 
   constructor(private readonly h: ComputerKeyboardHandlers) {}
@@ -57,7 +65,7 @@ export class ComputerKeyboard {
   }
 
   shiftOctave(dir: number): void {
-    this.base = Math.min(84, Math.max(12, this.base + dir * 12));
+    this.base = Math.min(84, Math.max(this.minBase, this.base + dir * 12));
     this.h.changed();
   }
 
@@ -69,6 +77,7 @@ export class ComputerKeyboard {
   releaseAll = (): void => {
     for (const code of this.down) this.h.noteOff(`kb:${code}`);
     this.down.clear();
+    this.pedal = false;
     this.h.sustain(false);
   };
 
@@ -78,8 +87,12 @@ export class ComputerKeyboard {
     const code = e.code;
     switch (code) {
       case 'Space':
+        if (isPressable(e.target)) return;
         e.preventDefault();
-        if (!e.repeat) this.h.sustain(true);
+        if (!e.repeat) {
+          this.pedal = true;
+          this.h.sustain(true);
+        }
         return;
       case 'ArrowLeft':
       case 'ArrowRight':
@@ -106,14 +119,16 @@ export class ComputerKeyboard {
     if (e.repeat || this.down.has(code)) return;
     const midi = this.base + off;
     if (midi > 127) return;
-    if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+    if (isPressable(document.activeElement)) (document.activeElement as HTMLElement).blur();
     this.down.add(code);
     this.h.noteOn(`kb:${code}`, midi, this.velocity);
   };
 
   private onUp = (e: KeyboardEvent): void => {
     if (e.code === 'Space') {
-      if (!isInteractive(e.target)) e.preventDefault();
+      if (!this.pedal) return;
+      e.preventDefault();
+      this.pedal = false;
       this.h.sustain(false);
       return;
     }

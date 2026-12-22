@@ -47,6 +47,15 @@ export function toast(
 
 /* ───────────── 모달 ───────────── */
 
+let openCount = 0;
+let onOpenChange: ((open: boolean) => void) | null = null;
+/** 창이 하나라도 열려 있는지 */
+export const isModalOpen = (): boolean => openCount > 0;
+/** 창이 열리고 닫힐 때 부를 함수 (뒤쪽 앱의 입력을 막는 데 씀) */
+export function onModalChange(fn: (open: boolean) => void): void {
+  onOpenChange = fn;
+}
+
 export interface ModalAction {
   label: string;
   kind?: 'primary' | 'ghost' | 'default';
@@ -66,7 +75,7 @@ export function openModal(opts: { title: string; body: HTMLElement | string; act
   const wrap = document.createElement('div');
   wrap.className = 'modal-backdrop';
   wrap.innerHTML = `
-    <div class="modal${opts.wide ? ' modal-wide' : ''}" role="dialog" aria-modal="true" aria-label="${opts.title}">
+    <div class="modal${opts.wide ? ' modal-wide' : ''}" role="dialog" tabindex="-1" aria-modal="true" aria-label="${opts.title}">
       <div class="modal-head"><h2>${opts.title}</h2><button class="icon-btn modal-x" aria-label="닫기">${icons.close(18)}</button></div>
       <div class="modal-body"></div>
       <div class="modal-foot"></div>
@@ -76,8 +85,15 @@ export function openModal(opts: { title: string; body: HTMLElement | string; act
   else body.append(opts.body);
   const foot = wrap.querySelector<HTMLElement>('.modal-foot')!;
   let busy = false;
+  let closed = false;
+  // 키보드로 연 창이면 닫은 뒤 그 버튼으로 초점을 돌려줌 (마우스로 열었으면 건반 연주를 바로 이어가도록 두고 감)
+  const opener = document.activeElement?.matches(':focus-visible') ? (document.activeElement as HTMLElement) : null;
   const close = () => {
-    if (busy) return;
+    if (busy || closed) return;
+    closed = true;
+    openCount--;
+    onOpenChange?.(openCount > 0);
+    opener?.focus();
     document.removeEventListener('keydown', onKey, true);
     wrap.classList.remove('is-in');
     setTimeout(() => wrap.remove(), 220);
@@ -100,12 +116,20 @@ export function openModal(opts: { title: string; body: HTMLElement | string; act
     foot.append(b);
   }
   if (!foot.children.length) foot.remove();
+  // 창 바깥을 눌렀다 떼면 닫음. 누르는 순간 닫으면 터치 화면에서 뒤에 있는 버튼까지 눌릴 수 있음
+  let pressedOutside = false;
   wrap.addEventListener('pointerdown', (e) => {
-    if (e.target === wrap) close();
+    pressedOutside = e.target === wrap;
+  });
+  wrap.addEventListener('click', (e) => {
+    if (pressedOutside && e.target === wrap) close();
   });
   wrap.querySelector('.modal-x')!.addEventListener('click', close);
   document.addEventListener('keydown', onKey, true);
   root.append(wrap);
+  openCount++;
+  onOpenChange?.(true);
+  wrap.querySelector<HTMLElement>('.modal')!.focus();
   requestAnimationFrame(() => wrap.classList.add('is-in'));
   return {
     el: wrap,

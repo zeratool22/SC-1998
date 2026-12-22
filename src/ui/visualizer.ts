@@ -168,8 +168,8 @@ export class Visualizer {
         g.fillRect(Math.round(k.x), 0, 1, h);
         if (isC && this.layout.whiteW > 9) {
           g.fillStyle = rgba(THEME.gold, 0.42);
-          g.font = `600 9px ${LABEL_FONT}`;
-          g.fillText(noteName(k.midi), k.x + 4, 15);
+          g.font = `600 11px ${LABEL_FONT}`;
+          g.fillText(noteName(k.midi), k.x + 4, 16);
         }
       }
     }
@@ -219,7 +219,7 @@ export class Visualizer {
       if (bars[mid] < t) lo = mid + 1;
       else hi = mid;
     }
-    ctx.font = `600 9.5px ${LABEL_FONT}`;
+    ctx.font = `600 11px ${LABEL_FONT}`;
     for (let i = lo; i < bars.length && bars[i] <= t + this.lookahead; i++) {
       const y = Math.round(h - (bars[i] - t) * pps);
       ctx.fillStyle = rgba(THEME.gold, 0.065);

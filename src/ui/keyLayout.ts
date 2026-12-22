@@ -38,6 +38,32 @@ export function autoRange(width: number, minWhite = 18): KeyRange {
   return KEY_RANGES[KEY_RANGES.length - 1];
 }
 
+/** 컴퓨터 키보드(와 옥타브 단추)가 맡는 음 수: 기준 옥타브 C 부터 두 옥타브 반 */
+const KEYBOARD_SPAN = 31;
+const LOWEST = 21;
+const HIGHEST = 108;
+
+/**
+ * 화면 건반이 88개보다 적을 때, 기준 옥타브(base)가 화면 안에 들도록 범위를 옥타브 단위로 가장 적게 옮깁니다.
+ * 휴대폰처럼 건반이 두 옥타브뿐이면 옥타브 단추가 곧 건반을 옮기는 단추가 됩니다. 피아노 음역(A0~C8)은 벗어나지 않습니다.
+ */
+export function followRange(r: KeyRange, base: number): KeyRange {
+  const top = base + Math.min(KEYBOARD_SPAN, r.high - r.low);
+  let best = 0;
+  let bestMiss = Infinity;
+  for (const s of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+    const low = r.low + s * 12;
+    const high = r.high + s * 12;
+    if (low < LOWEST || high > HIGHEST) continue;
+    const miss = Math.max(0, low - base) + Math.max(0, top - high);
+    if (miss < bestMiss) {
+      best = s;
+      bestMiss = miss;
+    }
+  }
+  return best ? { ...r, low: r.low + best * 12, high: r.high + best * 12 } : r;
+}
+
 /**
  * 건반 기하 정보. 건반(DOM)과 시각화(캔버스)가 같은 레이아웃을 공유해
  * 떨어지는 음표가 정확히 해당 건반 위로 내려옵니다.
