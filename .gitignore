@@ -14,6 +14,8 @@ public/samples/*
 !public/samples/zergling-yes-1998.wav
 !public/samples/zealot-hit.wav
 !public/samples/zealot-hit-1998.wav
+!public/samples/marine.wav
+!public/samples/marine-1998.wav
 !public/samples/menu-click.wav
 
 # 개발용 테스트는 저장소에 올리지 않습니다 (로컬에서만 npm test 로 실행).

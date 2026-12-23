@@ -10,8 +10,9 @@
 | `zergling-yes-1998.wav` | 저글링 명령 음성 · 1998 오리지널 | 22.05 kHz · 16-bit · 모노 · 1.35초 |
 | `zealot-hit.wav` | 질럿 적중 소리 · 리마스터 | 44.1 kHz · 16-bit · 모노 · 0.60초 |
 | `zealot-hit-1998.wav` | 질럿 적중 소리 · 1998 오리지널 | 22.05 kHz · 16-bit · 모노 · 0.60초 |
+| `marine.wav` | 마린 죽음 음성 · 리마스터 | 44.1 kHz · 16-bit · 모노 · 1.53초 |
+| `marine-1998.wav` | 마린 죽음 음성 · 1998 오리지널 | 22.05 kHz · 16-bit · 모노 · 1.53초 |
 | `menu-click.wav` | 「시작하기」 버튼 소리 · 리마스터 | 44.1 kHz · 16-bit · 스테레오 · 2.27초 |
-| `marine.wav` · `marine-1998.wav` | 마린 — 추후 지원 | |
 
 ## 출처
 
@@ -20,6 +21,7 @@
 - 저글링 죽음 음성: `sound/zerg/zergling/zzedth00.wav` (1998 판은 `SD/` 아래 같은 경로)
 - 저글링 명령 음성: `sound/zerg/zergling/zzeyes02.wav` — 저글링에게 이동·공격을 시킬 때 나오는 대답 네 가지 중 세 번째 (1998 판은 `SD/` 아래 같은 경로)
 - 질럿 적중 소리: `sound/protoss/zealot/pzehit00.wav` — 질럿의 사이오닉 칼날이 상대에게 맞을 때 나는 타격음 (1998 판은 `SD/` 아래 같은 경로)
+- 마린 죽음 음성: `sound/terran/marine/tmadth00.wav` — 죽음 음성 두 가지 중 첫 번째 (1998 판은 `SD/` 아래 같은 경로)
 - 시작하기 버튼 소리: `sound/glue/bnetclick.wav` — 메뉴의 배틀넷 화면에서 버튼을 누를 때 나는 소리 (리마스터 판)
 
 다시 꺼내거나 다른 유닛을 꺼내려면 저장소 루트에서:

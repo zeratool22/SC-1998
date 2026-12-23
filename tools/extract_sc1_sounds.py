@@ -29,6 +29,7 @@ UNITS = {
     'zergling': {'death': 'sound/zerg/zergling/zzedth00.wav', 'yes': 'sound/zerg/zergling/zzeyes02.wav'},
     # hit: 질럿의 사이오닉 칼날이 상대에게 맞을 때의 타격음
     'zealot': {'death': 'sound/protoss/zealot/pzedth00.wav', 'hit': 'sound/protoss/zealot/pzehit00.wav'},
+    # 죽음 음성 두 가지(tmadth00·01) 중 첫 번째
     'marine': {'death': 'sound/terran/marine/tmadth00.wav'},
 }
 SOUND_SUFFIX = {'death': '', 'yes': '-yes', 'hit': '-hit'}

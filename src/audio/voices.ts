@@ -131,15 +131,21 @@ export const VOICES: Record<VoiceId, VoiceDef> = {
     nameKo: '마린',
     race: 'Terran',
     raceKo: '테란',
-    available: false,
+    available: true,
     sounds: [
       {
         kind: 'death',
-        bundled: { remastered: { file: 'samples/marine.wav' }, classic: { file: 'samples/marine-1998.wav' } },
+        // 죽음 음성 두 가지 중 들어 보고 고른 거친 쪽. 처음 0.2초의 비명이 349~357 Hz(F4 0~+40¢)로 되풀이되고 F6 배음이 가장 강하며,
+        // 뒤로는 1~1.5 kHz 에 몰린 거친 잡음이 이어짐(두 판 동일). 자동 감지는 두 옥타브 위의 E6 를 잡아 직접 적음.
+        // 첫 비명에 맞고 에너지가 가장 많이 모이는 음이름인 F4 +25¢ 를 기준음으로 씀(저글링 죽음 음성과 비슷한 음역).
+        bundled: {
+          remastered: { file: 'samples/marine.wav', root: 65.25 },
+          classic: { file: 'samples/marine-1998.wav', root: 65.25 },
+        },
         originalHint: 'sound/terran/marine/tmadth00.wav',
       },
     ],
-    defaultRoot: 60,
+    defaultRoot: 65,
     synth: null,
   },
 };
