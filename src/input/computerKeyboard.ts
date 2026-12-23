@@ -20,7 +20,9 @@ export interface ComputerKeyboardHandlers {
   noteOff(key: string): void;
   sustain(on: boolean): void;
   togglePlay(): void;
-  panic(): void;
+  escape(): void;
+  /** 건반이 아닌 단축키 (처리했으면 true) */
+  command(code: string): boolean;
   changed(): void;
 }
 
@@ -54,6 +56,11 @@ export class ComputerKeyboard {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.releaseAll();
     });
+  }
+
+  /** 건반을 연주하는 키인지 */
+  static plays(code: string): boolean {
+    return OFFSETS.has(code);
   }
 
   /** 건반에 표시할 키 라벨 (윗줄 우선) */
@@ -110,8 +117,12 @@ export class ComputerKeyboard {
         if (!e.repeat) this.h.togglePlay();
         return;
       case 'Escape':
-        this.h.panic();
+        this.h.escape();
         return;
+    }
+    if (!e.repeat && this.h.command(code)) {
+      e.preventDefault();
+      return;
     }
     const off = OFFSETS.get(code);
     if (off === undefined) return;

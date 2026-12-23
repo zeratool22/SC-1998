@@ -1,10 +1,12 @@
 /** 인라인 SVG 아이콘 (stroke 기반, currentColor) */
-const svg = (body: string, size = 18, extra = '') =>
-  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${body}</svg>`;
+const svg = (body: string, size = 18, weight = 2) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${weight}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const icons = {
-  caretUp: (s = 18) => svg('<path d="M12 7.5l6.5 8h-13z" fill="currentColor" stroke="none"/>', s),
-  caretDown: (s = 18) => svg('<path d="M12 16.5l-6.5-8h13z" fill="currentColor" stroke="none"/>', s),
+  left: (s = 18) => svg('<path d="M14.5 5.5L8 12l6.5 6.5"/>', s, 2.4),
+  right: (s = 18) => svg('<path d="M9.5 5.5L16 12l-6.5 6.5"/>', s, 2.4),
+  down: (s = 18) => svg('<path d="M5.5 9l6.5 6.5L18.5 9"/>', s, 2.4),
+  more: (s = 18) => svg('<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="2.1"/><circle cx="12" cy="12" r="2.1"/><circle cx="19" cy="12" r="2.1"/></g>', s),
   play: (s = 18) => svg('<path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke="none"/>', s),
   pause: (s = 18) => svg('<rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/>', s),
   stop: (s = 18) => svg('<rect x="5.5" y="5.5" width="13" height="13" rx="2" fill="currentColor" stroke="none"/>', s),
@@ -22,18 +24,16 @@ export const icons = {
   mic: (s = 18) => svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/>', s),
   eye: (s = 16) => svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', s),
   eyeOff: (s = 16) => svg('<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>', s),
-  sparkle: (s = 18) => svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z"/>', s),
   keyboard: (s = 18) => svg('<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>', s),
   pedal: (s = 16) => svg('<path d="M6 20h12"/><path d="M8 20l2-9h4l2 9"/><path d="M12 11V4"/>', s),
   plus: (s = 14) => svg('<path d="M12 5v14M5 12h14"/>', s),
   minus: (s = 14) => svg('<path d="M5 12h14"/>', s),
-  lock: (s = 14) => svg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', s),
   reset: (s = 14) => svg('<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>', s),
 };
 
 /** 유닛 종족 상징 (독자 디자인의 추상 문양) */
 export const unitGlyph = {
-  Zerg: `<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M13 40C15 27 21 15 33 7" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M21 42c2-11 8-21 18-28" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M8 33c1-9 5-17 12-23" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" opacity=".7"/></svg>`,
-  Protoss: `<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M24 4l12 20-12 20-12-20z" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path d="M24 4v40M12 24h24" stroke="currentColor" stroke-width="1.6" opacity=".6"/></svg>`,
-  Terran: `<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M24 4l17 9.5v21L24 44 7 34.5v-21z" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path d="M15 21l9 7 9-7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  Zerg: `<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M13 40C15 27 21 15 33 7" stroke="currentColor" stroke-width="4.6" stroke-linecap="round"/><path d="M22 42c2-11 8-21 18-28" stroke="currentColor" stroke-width="4.6" stroke-linecap="round"/><path d="M6 32c1-9 5-17 12-23" stroke="currentColor" stroke-width="4.6" stroke-linecap="round" opacity=".7"/></svg>`,
+  Protoss: `<svg viewBox="0 0 48 48" fill="currentColor" aria-hidden="true"><path d="M24 3v26L12 24z" opacity=".95"/><path d="M24 3v26l12-5z" opacity=".7"/><path d="M12 24l12 5v16z" opacity=".55"/><path d="M36 24l-12 5v16z" opacity=".85"/></svg>`,
+  Terran: `<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M24 4l17 9.5v21L24 44 7 34.5v-21z" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><path d="M15 21l9 7 9-7" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 };

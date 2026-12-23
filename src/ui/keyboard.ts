@@ -1,5 +1,6 @@
 import { clamp, isBlack, noteName, pitchClass } from '../util/notes';
 import type { KeyLayout } from './keyLayout';
+import { WHITE } from './theme';
 
 export interface KeyboardHandlers {
   onNoteOn(key: string, midi: number, velocity: number): void;
@@ -47,7 +48,7 @@ export class PianoKeyboard {
       k.dataset.midi = String(m);
       k.setAttribute('aria-label', noteName(m));
       const showName = !black && pitchClass(m) === 0;
-      k.innerHTML = `<span class="key-glow"></span><span class="key-kbd"></span>${showName ? `<span class="key-name">${noteName(m)}</span>` : ''}`;
+      k.innerHTML = `<span class="key-kbd"></span>${showName ? `<span class="key-name">${noteName(m)}</span>` : ''}`;
       const g = this.layout.get(m);
       if (g) {
         k.style.left = `${(g.x / total) * 100}%`;
@@ -87,6 +88,11 @@ export class PianoKeyboard {
     this.refresh(midi);
   }
 
+  /** 시작 화면에서 눌러 보라고 켜 두는 건반 (null 이면 끔) */
+  hint(midi: number | null): void {
+    for (const [m, el] of this.keyEls) el.classList.toggle('is-hint', m === midi);
+  }
+
   /** MIDI 재생 중 울리는 건반 (프레임마다 변경분만 반영) */
   setSongKeys(keys: Map<number, string>): void {
     for (const m of [...this.song.keys()]) {
@@ -111,7 +117,9 @@ export class PianoKeyboard {
     el.classList.toggle('is-down', !!live);
     el.classList.toggle('is-song', !live && !!song);
     const color = live?.color ?? song;
-    if (color) el.style.setProperty('--hit', color);
+    // 오른손(흰색)은 흰 건반에서 보이지 않으므로 유닛 색으로 켭니다
+    if (color === WHITE) el.style.removeProperty('--hit');
+    else if (color) el.style.setProperty('--hit', color);
   }
 
   releasePointers(): void {

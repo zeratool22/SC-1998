@@ -1,4 +1,3 @@
-import { mixHex, rgba } from './color';
 import { icons } from './icons';
 
 /* ───────────── 토스트 ───────────── */
@@ -145,45 +144,33 @@ export function openModal(opts: { title: string; body: HTMLElement | string; act
 
 /* ───────────── 파형 썸네일 ───────────── */
 
-export function drawWaveform(canvas: HTMLCanvasElement, channels: Float32Array[] | null, colorA: string, colorB: string): void {
+/** 원본 음성의 크기 변화를 둥근 막대로 그립니다 */
+export function drawWaveform(canvas: HTMLCanvasElement, channels: Float32Array[] | null): void {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const rect = canvas.getBoundingClientRect();
-  canvas.width = Math.max(1, Math.round(rect.width * dpr));
-  canvas.height = Math.max(1, Math.round(rect.height * dpr));
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  canvas.width = Math.max(1, Math.round(w * dpr));
+  canvas.height = Math.max(1, Math.round(h * dpr));
+  const data = channels?.[0];
+  if (!data?.length || w < 8) return;
   const ctx = canvas.getContext('2d')!;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const w = rect.width;
-  const h = rect.height;
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = rgba(colorA, 0.2);
-  ctx.fillRect(0, Math.round(h / 2), w, 1);
-  if (!channels || !channels[0]?.length) return;
-  const data = channels[0];
-  const cols = Math.max(1, Math.floor(w));
+  ctx.fillStyle = '#fff';
+  const bar = 3;
+  const cols = Math.floor((w + 2) / (bar + 2));
   const per = data.length / cols;
-  // 앞쪽 타격음은 금빛, 꼬리로 갈수록 청록
-  const grad = ctx.createLinearGradient(0, 0, w, 0);
-  grad.addColorStop(0, mixHex(colorA, '#ffffff', 0.25));
-  grad.addColorStop(0.28, colorA);
-  grad.addColorStop(0.62, mixHex(colorA, colorB, 0.7));
-  grad.addColorStop(1, colorB);
-  ctx.fillStyle = grad;
-  ctx.shadowColor = rgba(colorB, 0.55);
-  ctx.shadowBlur = 6;
-  for (let x = 0; x < cols; x++) {
-    let mn = 1;
-    let mx = -1;
-    const a = Math.floor(x * per);
-    const b = Math.min(data.length, Math.floor((x + 1) * per) + 1);
-    for (let i = a; i < b; i++) {
-      const v = data[i];
-      if (v < mn) mn = v;
-      if (v > mx) mx = v;
-    }
-    const y0 = h / 2 - mx * (h / 2 - 2);
-    const y1 = h / 2 - mn * (h / 2 - 2);
-    ctx.fillRect(x, y0, 1, Math.max(1, y1 - y0));
-  }
+  const peaks = Array.from({ length: cols }, (_, i) => {
+    let peak = 0;
+    for (let k = Math.floor(i * per); k < Math.min(data.length, (i + 1) * per); k++) peak = Math.max(peak, Math.abs(data[k]));
+    return peak;
+  });
+  const top = Math.max(1e-6, ...peaks);
+  peaks.forEach((p, i) => {
+    const bh = Math.max(bar, (p / top) * h);
+    ctx.beginPath();
+    ctx.roundRect(i * (bar + 2), (h - bh) / 2, bar, bh, bar / 2);
+    ctx.fill();
+  });
 }
 
 export function downloadBlob(data: BlobPart, filename: string, type: string): void {

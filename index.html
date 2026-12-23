@@ -13,303 +13,180 @@
     <meta property="og:image" content="https://zeratool22.github.io/SC-1998/og.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="빛기둥 같은 음표가 피아노 건반으로 내려오는 SC-1998 연주 화면" />
+    <meta property="og:image:alt" content="붉은 유닛 배경 아래에 피아노 건반이 놓인 SC-1998 시작 화면" />
     <meta property="og:locale" content="ko_KR" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#070B1A" />
+    <meta name="theme-color" content="#170B20" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
-    <svg class="svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
-      <defs>
-        <radialGradient id="knobFace" cx="50%" cy="32%" r="72%">
-          <stop offset="0" stop-color="#1F3068" />
-          <stop offset="1" stop-color="#0A1230" />
-        </radialGradient>
-      </defs>
-    </svg>
+    <div class="wall" id="wall" aria-hidden="true"></div>
+
     <div class="app" id="app" inert>
-      <header class="topbar">
-        <div class="topbar-side topbar-left">
-          <button class="voice-chip" id="voiceChip" type="button" title="소리 설정 열기 / 닫기" aria-controls="rack">
-            <span class="voice-chip-glyph" id="voiceChipGlyph"></span>
-            <span class="voice-chip-text">
-              <span class="voice-chip-name" id="voiceChipName">Zergling</span>
-              <span class="voice-chip-src" id="voiceChipSrc">대기 중</span>
-            </span>
-          </button>
-          <div class="status-pill" id="statusPill"><span class="status-dot"></span><span id="statusText">오디오 대기</span></div>
-        </div>
-
-        <div class="brand">
-          <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 48 48" fill="none">
-            <defs>
-              <radialGradient id="bmGlow" cx="50%" cy="50%" r="50%">
-                <stop offset="0" stop-color="#5FD6F2" stop-opacity=".5" />
-                <stop offset="1" stop-color="#5FD6F2" stop-opacity="0" />
-              </radialGradient>
-              <linearGradient id="bmGold" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#F7E3A6" />
-                <stop offset=".5" stop-color="#E2BE6A" />
-                <stop offset="1" stop-color="#B48A35" />
-              </linearGradient>
-            </defs>
-            <path d="M24 2.5 45.5 24 24 45.5 2.5 24Z" fill="#0D1534" />
-            <path d="M24 2.5 45.5 24 24 45.5 2.5 24Z" fill="url(#bmGlow)" />
-            <path d="M24 2.5 45.5 24 24 45.5 2.5 24Z" stroke="url(#bmGold)" stroke-width="1.8" stroke-linejoin="round" />
-            <path d="M24 9 39 24 24 39 9 24Z" stroke="#E2BE6A" stroke-opacity=".32" stroke-width=".9" stroke-linejoin="round" />
-            <g transform="translate(11.7 10.1) scale(1.05)" stroke="#EEF9FF" stroke-width="1.9" stroke-linecap="round">
-              <path d="M7.5 19c.8-5 3.2-9.5 7.8-12.5" />
-              <path d="M11 20c.8-4.3 3.2-8.3 7.3-11" opacity=".85" />
-              <path d="M5.2 15.6c.5-3.5 2.1-6.7 4.8-9" opacity=".6" />
-            </g>
-          </svg>
-          </div>
-          <div class="brand-text">
-            <div class="brand-name">SC-1998</div>
-            <div class="brand-sub">Unit Voice Piano</div>
-          </div>
-        </div>
-
-        <div class="topbar-side topbar-right">
-          <canvas class="meter" id="meter" title="출력 레벨 (L/R)"></canvas>
-          <button class="rec-btn" id="recBtn" type="button" title="녹음 시작 / 정지" aria-pressed="false">
-            <span class="rec-dot"></span><span class="rec-label">REC</span><span class="rec-time" id="recTime">0:00</span>
-          </button>
-          <div class="topbar-icons">
-            <button class="icon-btn" id="rackToggle" type="button" title="소리 설정" aria-label="소리 설정" aria-controls="rack"></button>
-            <button class="icon-btn" id="libraryToggle" type="button" title="곡 · 녹음 목록" aria-label="곡 · 녹음 목록" aria-controls="drawer"></button>
-            <button class="icon-btn" id="helpBtn" type="button" title="도움말 · 단축키" aria-label="도움말"></button>
-          </div>
-        </div>
-      </header>
-
-      <section class="rack" id="rack" aria-label="소리 설정">
-        <div class="rack-inner">
-          <div class="panel panel-voices">
-            <div class="panel-label">VOICE <span>유닛 음성</span></div>
-            <div class="voice-row">
-              <div class="voice-cards" id="voiceCards"></div>
-              <div class="sound-kind" id="soundKind" role="group" aria-label="음성 종류">
-                <button class="sk-arrow" id="soundPrev" type="button" aria-label="이전 음성 종류"></button>
-                <div class="sk-value" id="soundKindValue" aria-live="polite">
-                  <span class="sk-name" id="soundKindName">죽음</span>
-                  <span class="sk-pos" id="soundKindPos">1 / 2</span>
-                </div>
-                <button class="sk-arrow" id="soundNext" type="button" aria-label="다음 음성 종류"></button>
-              </div>
-            </div>
-          </div>
-
-          <div class="panel panel-pitch">
-            <div class="panel-label">PITCH <span>음높이 변환</span></div>
-            <div class="segmented" id="timeLockSeg" role="radiogroup" aria-label="음높이 변환 방식">
-              <button type="button" role="radio" data-value="hybrid">Hybrid</button>
-              <button type="button" role="radio" data-value="natural">Natural</button>
-            </div>
-            <div class="seg-hint" id="timeLockHint"></div>
-          </div>
-
-          <div class="panel panel-sample">
-            <div class="panel-label">SAMPLE <span>원본 음성</span></div>
-            <div class="sample-view">
-              <div class="sample-frame">
-                <div class="sample-well">
-                  <canvas class="wave-thumb" id="waveThumb"></canvas>
-                  <div class="sample-busy" id="sampleBusy"><span id="sampleBusyText">처리 중…</span></div>
-                </div>
-              </div>
-            </div>
-            <div class="sample-meta" id="sampleMeta">—</div>
-            <div class="sample-actions">
-              <div class="segmented seg-sm" id="editionSeg" role="radiogroup" aria-label="원본 음성 판"></div>
-              <button class="btn btn-sm btn-icon" id="auditionBtn" type="button" title="원음 들어보기" aria-label="원음 들어보기"></button>
-            </div>
-          </div>
-
-          <div class="panel panel-dyn">
-            <div class="panel-label">EXPRESSION <span>표현</span></div>
-            <div class="knob-row" id="knobsDyn"></div>
-            <div class="toggle-row">
-              <label class="toggle" title="건반을 떼도 소리를 끝까지 재생">
-                <input type="checkbox" id="oneShotToggle" /><span class="toggle-track"></span><span>원샷</span>
-              </label>
-              <label class="toggle" title="세게 칠수록 밝은 음색">
-                <input type="checkbox" id="velToneToggle" /><span class="toggle-track"></span><span>터치 음색</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="panel panel-space">
-            <div class="panel-label">SPACE <span>공간 · 출력</span></div>
-            <div class="knob-row" id="knobsSpace"></div>
-          </div>
-        </div>
-      </section>
-
       <main class="stage" id="stage">
+        <div class="big-time" id="tpTime" aria-hidden="true">0:00</div>
         <canvas class="viz" id="viz"></canvas>
-
-        <div class="stage-song" id="stageSong" hidden>
-          <span class="stage-song-kind" id="stageSongKind">MIDI</span>
-          <span class="stage-song-name" id="stageSongName"></span>
+        <div class="song-name" id="stageSongName"></div>
+        <div class="scrub" id="scrub">
+          <div class="timeline" id="timeline" role="slider" aria-label="재생 위치" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+            <div class="timeline-rail"><div class="timeline-fill" id="timelineFill"></div></div>
+            <div class="timeline-thumb" id="timelineThumb"></div>
+          </div>
+          <div class="scrub-more"><canvas class="timeline-map" id="timelineMap"></canvas><span id="tpDur">0:00</span></div>
         </div>
 
         <div class="stage-empty" id="stageEmpty">
-          <div class="empty-keys only-mouse" aria-hidden="true">
-            <div class="kbrow"><kbd>Q</kbd><kbd>2</kbd><kbd>W</kbd><kbd>3</kbd><kbd>E</kbd><kbd>R</kbd><kbd>5</kbd><kbd>T</kbd><kbd>…</kbd></div>
-            <div class="kbrow kbrow-low"><kbd>Z</kbd><kbd>S</kbd><kbd>X</kbd><kbd>D</kbd><kbd>C</kbd><kbd>V</kbd><kbd>G</kbd><kbd>B</kbd><kbd>…</kbd></div>
-          </div>
-          <div class="empty-sub only-touch">건반을 눌러 연주하세요. 아래쪽을 누를수록 세게 울립니다.</div>
-          <div class="empty-sub only-mouse">
-            마우스나 컴퓨터 키보드로 건반을 연주하세요. 마우스는 건반 아래쪽을 누를수록 세게 울립니다.<br />
-            <kbd>Space</kbd> 소리 유지 · <kbd>←</kbd> <kbd>→</kbd> 옥타브 · <kbd>↑</kbd> <kbd>↓</kbd> 세기 · <kbd>Enter</kbd> 재생
-          </div>
+          <h2>연주해 보세요</h2>
+          <p class="only-touch">건반 아래쪽을 누를수록 세게 울립니다.</p>
+          <p class="only-mouse">마우스나 컴퓨터 키보드로 건반을 누르세요.<br /><kbd>Tab</kbd> 키를 누르고 있으면 단축키가 보입니다.</p>
           <div class="empty-actions">
             <button class="btn btn-primary" id="demoBtn" type="button"></button>
             <button class="btn" id="openMidiBtn" type="button"></button>
           </div>
-          <div class="empty-foot only-mouse">MIDI 파일을 화면에 끌어다 놓아도 됩니다</div>
-        </div>
-
-        <div class="rec-frame" id="recFrame" aria-hidden="true"></div>
-        <!-- 상단 바가 숨어 있는 동안에도 녹음 중임을 보여 주고, 눌러서 마칠 수 있게 함 -->
-        <button class="rec-mini" id="recMini" type="button" title="녹음 정지" aria-label="녹음 정지">
-          <span class="rec-dot"></span><span class="rec-mini-time" id="recMiniTime">0:00</span><span class="rec-mini-stop" aria-hidden="true"></span>
-        </button>
-
-        <aside class="drawer" id="drawer" aria-label="곡 · 녹음 목록">
-          <div class="drawer-head">
-            <div class="tabs" role="tablist" aria-label="곡 · 녹음 목록">
-              <button class="tab is-active" type="button" data-tab="midi" role="tab" id="tabMidi" aria-controls="paneMidi">MIDI 재생</button>
-              <button class="tab" type="button" data-tab="takes" role="tab" id="tabTakes" aria-controls="paneTakes">녹음 <span class="badge" id="takesBadge">0</span></button>
-            </div>
-            <button class="icon-btn icon-btn-sm" id="drawerClose" type="button" aria-label="닫기"></button>
-          </div>
-
-          <div class="drawer-body" data-pane="midi" id="paneMidi" role="tabpanel" aria-labelledby="tabMidi">
-            <button class="dropzone" id="dropzone" type="button">
-              <span class="dropzone-icon" id="dropzoneIcon"></span>
-              <span class="dropzone-title">MIDI 파일 열기</span>
-              <span class="dropzone-sub">.mid 파일을 끌어다 놓거나 눌러서 고르세요</span>
-            </button>
-
-            <div class="song-card" id="songCard" hidden>
-              <div class="song-card-kind" id="songKind">MIDI</div>
-              <div class="song-title" id="songTitle"></div>
-              <div class="song-stats" id="songStats"></div>
-              <div class="song-actions">
-                <button class="btn btn-sm btn-primary" id="songExportBtn" type="button"></button>
-                <button class="btn btn-sm btn-ghost" id="songCloseBtn" type="button">닫기</button>
-              </div>
-            </div>
-
-            <div class="list-label" id="trackLabel" hidden>트랙 <span>이름을 눌러 끄기 · 유닛 소리 · 음량 막대</span></div>
-            <div class="track-list" id="trackList"></div>
-
-            <div class="demo-links" id="demoLinks"></div>
-          </div>
-
-          <div class="drawer-body" data-pane="takes" id="paneTakes" role="tabpanel" aria-labelledby="tabTakes" hidden>
-            <div class="takes-empty" id="takesEmpty">
-              <div class="takes-empty-icon" id="takesEmptyIcon"></div>
-              <div>아직 녹음이 없습니다</div>
-              <small>화면 위쪽의 <b>REC</b>를 누르고 연주한 뒤<br />다시 누르면 저장됩니다. WAV나 MIDI로 내보낼 수 있습니다.</small>
-            </div>
-            <div class="take-list" id="takeList"></div>
-          </div>
-        </aside>
-
-        <div class="drop-overlay" id="dropOverlay">
-          <div class="drop-card">
-            <div class="drop-icon" id="dropIcon"></div>
-            <div class="drop-title">파일을 놓으세요</div>
-            <div class="drop-sub">.mid 파일을 놓으면 바로 열립니다</div>
-          </div>
         </div>
       </main>
 
-      <div class="transport" id="transport">
-        <div class="tp-capsule">
-          <div class="tp-group tp-main">
-            <button class="tp-btn" id="tpStart" type="button" title="처음으로" aria-label="처음으로"></button>
-            <button class="tp-btn tp-play" id="tpPlay" type="button" title="재생 / 일시정지 (Enter)" aria-label="재생"></button>
-            <button class="tp-btn" id="tpStop" type="button" title="정지" aria-label="정지"></button>
-          </div>
-          <div class="tp-time" id="tpTime">0:00</div>
-          <div class="timeline" id="timeline" title="재생 위치" role="slider" aria-label="재생 위치" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
-            <canvas class="timeline-map" id="timelineMap"></canvas>
-            <div class="timeline-fill" id="timelineFill"></div>
-            <div class="timeline-thumb" id="timelineThumb"></div>
-          </div>
-          <div class="tp-time tp-dur" id="tpDur">0:00</div>
-          <div class="tp-group tp-settings">
-            <div class="stepper" title="재생 빠르기">
-              <span class="stepper-label">빠르기</span><button type="button" id="speedDown" aria-label="느리게"></button><span class="stepper-val" id="speedVal">100%</span><button type="button" id="speedUp" aria-label="빠르게"></button>
-            </div>
-            <div class="stepper" title="곡 전체의 음높이(반음)">
-              <span class="stepper-label">키</span><button type="button" id="songTrDown" aria-label="반음 내림"></button><span class="stepper-val" id="songTrVal">0</span><button type="button" id="songTrUp" aria-label="반음 올림"></button>
-            </div>
-            <button class="tp-btn tp-small" id="tpLoop" type="button" title="반복 재생" aria-label="반복 재생" aria-pressed="false"></button>
-          </div>
-        </div>
-        <div class="tp-group tp-kb">
-          <div class="stepper tp-oct" title="연주할 옥타브 (← →)">
-            <span class="stepper-label">옥타브</span><button type="button" id="octDown" aria-label="옥타브 내림"></button><span class="stepper-val" id="octVal">C3</span><button type="button" id="octUp" aria-label="옥타브 올림"></button>
-          </div>
-          <div class="stepper tp-vel" title="컴퓨터 키보드로 칠 때의 세기 (↑ ↓)">
-            <span class="stepper-label">세기</span><button type="button" id="velDown" aria-label="약하게"></button><span class="stepper-val" id="velVal">80</span><button type="button" id="velUp" aria-label="세게"></button>
-          </div>
-          <button class="pedal" id="pedalInd" type="button" title="소리 유지 페달 (Space를 누르고 있기 · 눌러서 고정)" aria-label="소리 유지 페달" aria-pressed="false"><span class="pedal-gem" id="pedalIcon"></span>SUS</button>
-          <select class="select" id="rangeSelect" title="건반 수" aria-label="건반 수"></select>
-        </div>
+      <div class="keyboard-wrap" id="keyboardWrap">
+        <div class="keyboard" id="keyboard"></div>
       </div>
 
-      <div class="keyboard-wrap" id="keyboardWrap">
-        <div class="keybed" aria-hidden="true"></div>
-        <div class="keyboard" id="keyboard"></div>
+      <button class="round at-library" id="libraryToggle" type="button" title="곡 · 녹음 목록" aria-label="곡 · 녹음 목록" aria-controls="library"></button>
+      <button class="round rec-btn at-rec" id="recBtn" type="button" title="녹음 시작 / 정지" aria-label="녹음" aria-pressed="false">
+        <span class="rec-dot"></span><span class="rec-time" id="recTime">0:00</span>
+      </button>
+
+      <button class="round play-btn at-play" id="tpPlay" type="button" title="재생 / 일시정지 (Enter)" aria-label="재생"></button>
+      <div class="capsule at-oct" role="group" aria-label="옥타브" title="연주할 옥타브 (← →)">
+        <button type="button" id="octDown" aria-label="옥타브 내림"></button><span class="capsule-val" id="octVal" aria-live="polite">C3</span><button type="button" id="octUp" aria-label="옥타브 올림"></button>
+      </div>
+      <div class="units at-units" id="units" role="group" aria-label="유닛 음성"><span class="units-pill" id="unitsPill"></span></div>
+      <button class="round at-sound" id="soundToggle" type="button" title="소리 (A)" aria-label="소리" aria-controls="sound"></button>
+      <button class="round at-more" id="moreToggle" type="button" title="더 보기" aria-label="더 보기" aria-controls="more"></button>
+
+      <!-- 소리 -->
+      <section class="panel panel-right" id="sound" aria-label="소리">
+        <span class="grabber" aria-hidden="true"></span>
+        <div class="page" id="soundMain">
+          <header class="panel-head"><h2 id="soundTitle">저글링</h2><button class="x" type="button" data-close aria-label="닫기"></button></header>
+          <div class="card wave-card">
+            <button class="wave-play" id="auditionBtn" type="button" title="원음 들어보기 (K)" aria-label="원음 들어보기"></button>
+            <canvas class="wave" id="waveThumb"></canvas>
+            <div class="wave-busy" id="sampleBusy" role="status"><span id="sampleBusyText">처리 중…</span></div>
+          </div>
+          <div class="card" id="slidersMain"></div>
+          <div class="card">
+            <div class="row" id="soundKindRow"><span>음성</span><div class="segmented" id="soundKindSeg" role="radiogroup" aria-label="음성 종류"></div></div>
+            <div class="row" id="editionRow"><span>원본</span><div class="segmented" id="editionSeg" role="radiogroup" aria-label="원본 음성 판"></div></div>
+            <label class="row" title="세게 칠수록 밝은 음색"><span>세게 칠수록 밝게</span><input class="switch" type="checkbox" role="switch" id="velToneToggle" /></label>
+            <button class="row" id="soundMoreBtn" type="button"><span>세부 조절</span><i class="chev"></i></button>
+          </div>
+        </div>
+        <div class="page" id="soundDetail" hidden>
+          <header class="panel-head"><button class="back" id="soundBackBtn" type="button"><i class="chev-back"></i>소리</button><button class="x" type="button" data-close aria-label="닫기"></button></header>
+          <div class="card" id="slidersDetail"></div>
+          <div class="card">
+            <label class="row" title="건반을 떼도 소리를 끝까지 재생"><span>떼어도 끝까지 울리기</span><input class="switch" type="checkbox" role="switch" id="oneShotToggle" /></label>
+            <div class="row"><span>음 길이</span>
+              <div class="segmented" id="timeLockSeg" role="radiogroup" aria-label="음높이에 따른 길이">
+                <button type="button" role="radio" data-value="hybrid">자연스럽게</button>
+                <button type="button" role="radio" data-value="natural">원본대로</button>
+              </div>
+            </div>
+          </div>
+          <p class="note" id="timeLockHint"></p>
+          <div class="card facts" id="sampleMeta"></div>
+          <div class="output"><canvas class="meter" id="meter" title="출력 레벨 (L/R)"></canvas><span class="note" id="statusText">오디오 대기</span></div>
+        </div>
+      </section>
+
+      <!-- 곡 · 녹음 -->
+      <section class="panel panel-left" id="library" aria-label="곡 · 녹음 목록">
+        <span class="grabber" aria-hidden="true"></span>
+        <header class="panel-head">
+          <div class="segmented tabs" role="tablist" aria-label="곡 · 녹음 목록">
+            <button type="button" data-tab="midi" role="tab" id="tabMidi" aria-controls="paneMidi">곡</button>
+            <button type="button" data-tab="takes" role="tab" id="tabTakes" aria-controls="paneTakes">녹음 <span class="badge" id="takesBadge">0</span></button>
+          </div>
+          <button class="x" type="button" data-close aria-label="닫기"></button>
+        </header>
+        <div class="page" data-pane="midi" id="paneMidi" role="tabpanel" aria-labelledby="tabMidi">
+          <div class="card song-card" id="songCard" hidden>
+            <div class="song-title" id="songTitle"></div>
+            <div class="song-stats" id="songStats"></div>
+            <div class="song-actions">
+              <button class="btn btn-sm btn-primary" id="songExportBtn" type="button"></button>
+              <button class="btn btn-sm" id="songCloseBtn" type="button">곡 닫기</button>
+            </div>
+          </div>
+          <div class="list-label" id="trackLabel" hidden>트랙</div>
+          <div class="card" id="trackList"></div>
+          <div class="card" id="openList">
+            <div id="demoLinks"></div>
+            <button class="row row-icon" id="dropzone" type="button"><span id="dropzoneIcon"></span><span>MIDI 파일 열기</span></button>
+          </div>
+          <p class="note only-mouse">.mid 파일을 화면에 끌어다 놓아도 열립니다.</p>
+        </div>
+        <div class="page" data-pane="takes" id="paneTakes" role="tabpanel" aria-labelledby="tabTakes" hidden>
+          <div class="takes-empty" id="takesEmpty">
+            <b>아직 녹음이 없습니다</b>
+            <p>빨간 녹음 버튼을 누르고 연주한 뒤 다시 누르면 저장됩니다. WAV나 MIDI로 내보낼 수 있습니다.</p>
+          </div>
+          <div class="card" id="takeList"></div>
+        </div>
+      </section>
+
+      <!-- 더 보기 -->
+      <section class="panel panel-right" id="more" aria-label="더 보기">
+        <span class="grabber" aria-hidden="true"></span>
+        <header class="panel-head"><h2>더 보기</h2><button class="x" type="button" data-close aria-label="닫기"></button></header>
+        <div class="page">
+          <div class="list-label">곡</div>
+          <div class="card">
+            <button class="row row-icon" id="tpStart" type="button"><span id="tpStartIcon"></span><span>처음으로</span></button>
+            <button class="row row-icon" id="tpStop" type="button"><span id="tpStopIcon"></span><span>정지</span></button>
+            <label class="row"><span>반복 재생</span><input class="switch" type="checkbox" role="switch" id="tpLoop" /></label>
+            <div class="row"><span>빠르기</span><div class="stepper"><button type="button" id="speedDown" aria-label="느리게"></button><b id="speedVal">100%</b><button type="button" id="speedUp" aria-label="빠르게"></button></div></div>
+            <div class="row" title="곡 전체의 음높이(반음)"><span>키</span><div class="stepper"><button type="button" id="songTrDown" aria-label="반음 내림"></button><b id="songTrVal">0</b><button type="button" id="songTrUp" aria-label="반음 올림"></button></div></div>
+          </div>
+          <div class="list-label">건반</div>
+          <div class="card">
+            <label class="row" title="손을 떼도 소리 유지 (Space를 누르고 있는 것과 같음)"><span>소리 유지 페달</span><input class="switch" type="checkbox" role="switch" id="pedalInd" /></label>
+            <div class="row row-vel" title="컴퓨터 키보드로 칠 때의 세기 (↑ ↓)"><span>키보드 세기</span><div class="stepper"><button type="button" id="velDown" aria-label="약하게"></button><b id="velVal">80</b><button type="button" id="velUp" aria-label="세게"></button></div></div>
+            <label class="row"><span>건반 수</span><select id="rangeSelect"></select></label>
+          </div>
+          <div class="card">
+            <button class="row only-mouse" id="cardBtn" type="button"><span>단축키</span><span class="row-sub"><kbd>Tab</kbd></span></button>
+            <button class="row" id="helpBtn" type="button"><span>사용법</span><i class="chev"></i></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 명령 카드: Tab 을 누르고 있는 동안 -->
+      <section class="command" id="command" aria-label="명령 카드" aria-hidden="true">
+        <h2>명령 카드</h2>
+        <p>Tab 키를 누르고 있는 동안 보입니다</p>
+        <div class="command-grid" id="commandGrid"></div>
+      </section>
+
+      <div class="drop-overlay" id="dropOverlay">
+        <div class="drop-icon" id="dropIcon"></div>
+        <div class="drop-title">파일을 놓으세요</div>
+        <p>.mid 파일을 놓으면 바로 열립니다</p>
       </div>
     </div>
 
+    <!-- 시작 화면: 건반이든 어디든 한 번 누르면 시작 -->
     <div class="splash" id="splash">
-      <div class="splash-glow" aria-hidden="true"></div>
-      <div class="splash-card">
-        <div class="splash-mark" aria-hidden="true">
-          <svg viewBox="0 0 48 48" fill="none">
-          <defs>
-            <radialGradient id="smGlow" cx="50%" cy="50%" r="50%">
-              <stop offset="0" stop-color="#5FD6F2" stop-opacity=".5" />
-              <stop offset="1" stop-color="#5FD6F2" stop-opacity="0" />
-            </radialGradient>
-            <linearGradient id="smGold" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
-              <stop stop-color="#F7E3A6" />
-              <stop offset=".5" stop-color="#E2BE6A" />
-              <stop offset="1" stop-color="#B48A35" />
-            </linearGradient>
-          </defs>
-          <path d="M24 2.5 45.5 24 24 45.5 2.5 24Z" fill="#0D1534" />
-          <path d="M24 2.5 45.5 24 24 45.5 2.5 24Z" fill="url(#smGlow)" />
-          <path d="M24 2.5 45.5 24 24 45.5 2.5 24Z" stroke="url(#smGold)" stroke-width="1.8" stroke-linejoin="round" />
-          <path d="M24 9 39 24 24 39 9 24Z" stroke="#E2BE6A" stroke-opacity=".32" stroke-width=".9" stroke-linejoin="round" />
-          <g transform="translate(11.7 10.1) scale(1.05)" stroke="#EEF9FF" stroke-width="1.9" stroke-linecap="round">
-            <path d="M7.5 19c.8-5 3.2-9.5 7.8-12.5" />
-            <path d="M11 20c.8-4.3 3.2-8.3 7.3-11" opacity=".85" />
-            <path d="M5.2 15.6c.5-3.5 2.1-6.7 4.8-9" opacity=".6" />
-          </g>
-          </svg>
-        </div>
-        <h1 class="splash-title">SC-1998</h1>
-        <p class="splash-sub">Unit Voice Piano</p>
-        <div class="ornament" aria-hidden="true"><span></span></div>
-        <p class="splash-desc">유닛 음성으로 만드는 음악<br />건반을 연주하고, MIDI를 재생하고, 녹음해서 WAV로 내보내세요.</p>
-        <button class="btn btn-primary btn-lg" id="startBtn" type="button" autofocus>시작하기</button>
-        <div class="splash-progress" id="splashProgress" hidden>
-          <div class="progress"><span id="splashBar"></span></div>
-          <div class="splash-status" id="splashStatus">준비 중…</div>
-        </div>
-        <p class="splash-legal">비공식 · 비상업 팬 프로젝트 · StarCraft와 게임 음성의 권리는 Blizzard Entertainment에 있습니다.<br />권리자의 요청에 의해 비공개 처리될 수 있습니다.</p>
+      <div class="splash-title">
+        <h1>SC-1998</h1>
+        <p>유닛 음성으로 연주하는 피아노</p>
       </div>
+      <button class="splash-start" id="startBtn" type="button" autofocus>
+        <span id="splashStatus" role="status">아무 건반이나 누르면 시작합니다</span>
+        <span class="splash-arrow" id="splashArrow"></span>
+        <span class="progress" id="splashProgress" hidden><span id="splashBar"></span></span>
+      </button>
+      <p class="splash-legal">비공식 · 비상업 팬 프로젝트. StarCraft와 게임 음성의 권리는 Blizzard Entertainment에 있습니다.<br />권리자의 요청에 의해 비공개 처리될 수 있습니다.</p>
     </div>
 
     <div id="modalRoot"></div>

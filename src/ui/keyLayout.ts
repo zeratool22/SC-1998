@@ -24,6 +24,7 @@ export const KEY_RANGES: KeyRange[] = [
   { id: '49', label: '49건반', low: 36, high: 84 },
   { id: '37', label: '37건반', low: 48, high: 84 },
   { id: '25', label: '25건반', low: 48, high: 72 },
+  { id: '17', label: '17건반', low: 48, high: 64 },
 ];
 
 export function whiteCount(low: number, high: number): number {
@@ -32,7 +33,7 @@ export function whiteCount(low: number, high: number): number {
   return n;
 }
 
-/** 화면 폭에 맞는 가장 넓은 건반 범위 */
+/** 화면 폭에 맞는 가장 넓은 건반 범위 (minWhite: 흰 건반의 최소 폭) */
 export function autoRange(width: number, minWhite = 18): KeyRange {
   for (const r of KEY_RANGES) if (width / whiteCount(r.low, r.high) >= minWhite) return r;
   return KEY_RANGES[KEY_RANGES.length - 1];

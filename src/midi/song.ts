@@ -35,8 +35,8 @@ export interface Song {
   maxNoteDuration: number;
 }
 
-/** 트랙 색 (성소 테마: 청록·금빛을 먼저, 남색 바탕에서 서로 구분되는 차분한 빛깔) */
-export const TRACK_COLORS = ['#5FD6F2', '#E2BE6A', '#B9A6FF', '#FF8096', '#4FE0C0', '#F0A45A', '#8FB8FF', '#EDE3CC'];
+/** 트랙 색. 앞의 두 트랙은 화면에서 흰색과 유닛 색으로 바뀝니다(ui/theme.ts trackColor). 나머지는 어느 배경에서나 구분되는 옅은 빛깔 */
+export const TRACK_COLORS = ['#FFFFFF', '#FFD682', '#CDBDFF', '#FFB3C4', '#A8EBD5', '#FFE58A', '#A9CBFF', '#E8DDCB'];
 
 const GM_FAMILIES = [
   '피아노',

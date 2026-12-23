@@ -28,14 +28,15 @@ import { deleteTake, loadPrefs, loadTakes, savePrefs, saveTake } from './storage
 import { rgba } from './ui/color';
 import { createFader } from './ui/fader';
 import { icons, unitGlyph } from './ui/icons';
-import { HAND_COLORS, isHandSplit, noteColor, THEME } from './ui/theme';
 import { autoRange, followRange, KEY_RANGES, KeyLayout } from './ui/keyLayout';
 import { PianoKeyboard } from './ui/keyboard';
-import { Knob } from './ui/knob';
 import { LevelMeter } from './ui/meter';
 import { downloadBlob, drawWaveform, isModalOpen, onModalChange, openModal, safeFileName, toast } from './ui/overlay';
 import { bindRoving, markChosen } from './ui/roving';
+import { Slider } from './ui/slider';
+import { isHandSplit, noteColor, trackColor, UNIT_THEMES, WHITE } from './ui/theme';
 import { Visualizer } from './ui/visualizer';
+import { Wallpaper } from './ui/wallpaper';
 import { clamp, formatPitch, formatTime, noteName } from './util/notes';
 
 interface Prefs {
@@ -43,8 +44,6 @@ interface Prefs {
   range: string;
   kbBase: number;
   kbVelocity: number;
-  rackOpen: boolean;
-  drawerOpen: boolean;
   voice: VoiceId;
   /** 음성 종류: 죽음 / 명령 (유닛에 없는 종류면 그 유닛의 기본 음성) */
   voiceSound: SoundKind;
@@ -62,6 +61,9 @@ interface RawSample {
   /** 미리 분석해 둔 기준음 (있으면 자동 감지보다 우선) */
   root?: number;
 }
+
+/** 화면 옆이나 아래에서 열리는 패널. 한 번에 하나만 엽니다 */
+type PanelId = 'sound' | 'library' | 'more';
 
 type ProgressFn = (p: number, label: string) => void;
 
@@ -83,10 +85,9 @@ export function bootstrap(): void {
   const saved = loadPrefs<Partial<Prefs>>({});
   const prefs: Prefs = {
     range: 'auto',
-    kbBase: 48,
+    // 휴대폰은 건반이 한 옥타브 남짓이라 가운데 도(C4)부터
+    kbBase: window.innerWidth < 600 ? 60 : 48,
     kbVelocity: 0.8,
-    rackOpen: false,
-    drawerOpen: window.innerWidth >= 1280,
     voice: 'zergling',
     voiceSound: 'death',
     edition: 'remastered',
@@ -94,8 +95,6 @@ export function bootstrap(): void {
     ...saved,
     sound: sanitizeSettings(saved.sound),
   };
-  // 앱을 열 때는 소리 설정을 항상 닫아 둡니다(예전에 열어 둔 상태가 저장돼 있어도 마찬가지).
-  prefs.rackOpen = false;
   if (!VOICES[prefs.voice]?.available) prefs.voice = 'zergling';
   if (!EDITIONS[prefs.edition]) prefs.edition = 'remastered';
   if (!SOUND_KINDS[prefs.voiceSound]) prefs.voiceSound = 'death';
@@ -121,7 +120,7 @@ export function bootstrap(): void {
   let bank: SampleBank | null = null;
   let bankToken = 0;
   let started = false;
-  /** 서스테인 페달: Space 키 · 화면의 SUS 고정 · 전자피아노 페달 중 하나라도 켜져 있으면 울림 유지 */
+  /** 서스테인 페달: Space 키 · 화면의 페달 스위치 · 전자피아노 페달 중 하나라도 켜져 있으면 울림 유지 */
   let pedalLatched = false;
   let pedalKey = false;
   let pedalDevice = false;
@@ -130,43 +129,33 @@ export function bootstrap(): void {
   const app = $('app');
   const stage = $('stage');
   const keyboardEl = $('keyboard');
-  const drawer = $('drawer');
+  const library = $('library');
   const midiInput = $<HTMLInputElement>('midiInput');
+  const pedalSwitch = $<HTMLInputElement>('pedalInd');
 
   /* ───────────── 아이콘 주입 ───────────── */
   const setIcon = (id: string, html: string) => ($(id).innerHTML = html);
-  setIcon('rackToggle', icons.sliders());
-  setIcon('libraryToggle', icons.library());
-  setIcon('helpBtn', icons.help());
-  setIcon('drawerClose', icons.close(16));
-  setIcon('auditionBtn', icons.play(13));
-  setIcon('demoBtn', `${icons.play(14)}<span>데모 곡 재생</span>`);
-  setIcon('openMidiBtn', `${icons.midi(16)}<span>MIDI 파일 열기</span>`);
-  setIcon('dropzoneIcon', icons.upload(22));
-  setIcon('songExportBtn', `${icons.download(14)}<span>WAV로 내보내기</span>`);
-  setIcon('takesEmptyIcon', icons.mic(26));
-  setIcon('dropIcon', icons.upload(30));
-  setIcon('tpStart', icons.toStart(16));
-  setIcon('tpStop', icons.stop(13));
-  setIcon('tpLoop', icons.loop(16));
-  setIcon('startBtn', `${icons.play(16)}<span>시작하기</span>`);
-  for (const id of ['speedDown', 'songTrDown', 'octDown', 'velDown']) setIcon(id, icons.minus(12));
-  for (const id of ['speedUp', 'songTrUp', 'octUp', 'velUp']) setIcon(id, icons.plus(12));
+  setIcon('soundToggle', icons.sliders(22));
+  setIcon('libraryToggle', icons.library(22));
+  setIcon('moreToggle', icons.more(22));
+  setIcon('auditionBtn', icons.play(20));
+  setIcon('demoBtn', `${icons.play(16)}<span>데모 곡 재생</span>`);
+  setIcon('openMidiBtn', '<span>MIDI 파일 열기</span>');
+  setIcon('dropzoneIcon', icons.upload(19));
+  setIcon('songExportBtn', '<span>WAV로 내보내기</span>');
+  setIcon('dropIcon', icons.upload(40));
+  setIcon('tpStartIcon', icons.toStart(18));
+  setIcon('tpStopIcon', icons.stop(16));
+  setIcon('splashArrow', icons.down(24));
+  setIcon('octDown', icons.left(18));
+  setIcon('octUp', icons.right(18));
+  for (const id of ['speedDown', 'songTrDown', 'velDown']) setIcon(id, icons.minus(16));
+  for (const id of ['speedUp', 'songTrUp', 'velUp']) setIcon(id, icons.plus(16));
+  app.querySelectorAll('.chev').forEach((el) => (el.innerHTML = icons.right(15)));
+  app.querySelectorAll('.chev-back').forEach((el) => (el.innerHTML = icons.left(18)));
+  app.querySelectorAll('.x').forEach((el) => (el.innerHTML = icons.close(16)));
 
-  /* ───────────── 상단 바 자동 숨김 ─────────────
-   * 마우스를 화면 맨 위 가까이(REVEAL_Y) 가져가면 상단 바가 내려오고, 상단 바 아래로 벗어나면 다시 숨습니다.
-   * 숨기는 조건(마우스 화면·소리 설정 닫힘)과 모양은 CSS 가 정합니다. */
-  const topbar = document.querySelector<HTMLElement>('.topbar')!;
-  const REVEAL_Y = 24;
-  window.addEventListener(
-    'pointermove',
-    (e) => {
-      if (e.pointerType !== 'mouse') return;
-      if (e.clientY <= REVEAL_Y) topbar.classList.add('is-revealed');
-      else if (e.clientY > topbar.offsetHeight + 12) topbar.classList.remove('is-revealed');
-    },
-    { passive: true },
-  );
+  const wallpaper = new Wallpaper($('wall'));
 
   /* ───────────── 건반 · 시각화 ───────────── */
   const layout = new KeyLayout();
@@ -191,6 +180,9 @@ export function bootstrap(): void {
     get muted() {
       return player.muted;
     },
+    get tint() {
+      return UNIT_THEMES[voice.id].tint;
+    },
   });
   viz.onSongKeys = (keys) => keyboard.setSongKeys(keys);
   const meter = new LevelMeter($<HTMLCanvasElement>('meter'));
@@ -208,15 +200,23 @@ export function bootstrap(): void {
       applySustain();
     },
     togglePlay: () => togglePlay(),
-    panic: () => {
+    escape: () => {
+      if (openPanel) {
+        showPanel(null);
+        return;
+      }
       keyboard.releasePointers();
       device.releaseAll();
       pedalLatched = false;
       pedalKey = false;
       pedalDevice = false;
-      $('pedalInd').classList.remove('is-latched');
-      $('pedalInd').setAttribute('aria-pressed', 'false');
+      pedalSwitch.checked = false;
       engine.panic();
+    },
+    command: (code) => {
+      const run = COMMANDS[code];
+      run?.();
+      return !!run;
     },
     changed: () => {
       prefs.kbBase = ckb.base;
@@ -259,7 +259,7 @@ export function bootstrap(): void {
 
   /* ───────────── 전자피아노 (Web MIDI) ─────────────
    * 따로 켜는 버튼 없이, 연결된 전자피아노를 저절로 알아보고 마우스·컴퓨터 키보드와 함께 연주합니다.
-   * 「시작하기」를 누를 때 브라우저가 MIDI 장치 사용을 한 번 묻고, 허락하면 그 뒤로 꽂는 장치도 바로 받습니다.
+   * 앱을 시작할 때 브라우저가 MIDI 장치 사용을 한 번 묻고, 허락하면 그 뒤로 꽂는 장치도 바로 받습니다.
    * 이미 허락한 사이트면 묻지 않고 앱을 열 때부터 듣습니다. 거절하면 다시 묻지 않습니다. */
   let deviceHintShown = false;
   const device = new MidiDeviceInput({
@@ -267,7 +267,7 @@ export function bootstrap(): void {
       if (ready()) engine.noteOn(key, midi, vel, 'device');
       else if (!deviceHintShown) {
         deviceHintShown = true;
-        toast('「시작하기」를 누르면 전자피아노로 연주할 수 있습니다.');
+        toast('화면을 한 번 누르면 전자피아노로 연주할 수 있습니다.');
       }
     },
     noteOff: (key) => engine.noteOff(key),
@@ -283,7 +283,7 @@ export function bootstrap(): void {
     },
   });
 
-  /** 「시작하기」 뒤에 부름: 아직이면 장치 사용을 요청하고, 이미 연결된 장치를 알림 */
+  /** 시작한 뒤에 부름: 아직이면 장치 사용을 요청하고, 이미 연결된 장치를 알림 */
   async function listenDevices(): Promise<void> {
     if (device.status === 'off') await device.enable();
     if (device.status !== 'ready') return;
@@ -308,7 +308,6 @@ export function bootstrap(): void {
       liveIds.delete(e.key);
     }
   });
-  engine.onPedal((on) => $('pedalInd').classList.toggle('is-on', on));
 
   /* ───────────── 건반 범위 · 리사이즈 ───────────── */
   const rangeSelect = $<HTMLSelectElement>('rangeSelect');
@@ -316,9 +315,11 @@ export function bootstrap(): void {
     `<option value="auto">자동</option>` + KEY_RANGES.map((r) => `<option value="${r.id}">${r.label}</option>`).join('');
   rangeSelect.value = prefs.range;
   let currentRange = '';
+  /** 손가락으로 누르는 화면에서는 건반을 더 넓게 */
+  const touchScreen = window.matchMedia('(hover: none), (pointer: coarse)');
   const applyRange = (force = false) => {
     const width = keyboardEl.clientWidth;
-    const picked = prefs.range === 'auto' ? autoRange(width) : (KEY_RANGES.find((x) => x.id === prefs.range) ?? KEY_RANGES[0]);
+    const picked = prefs.range === 'auto' ? autoRange(width, touchScreen.matches ? 34 : 18) : (KEY_RANGES.find((x) => x.id === prefs.range) ?? KEY_RANGES[0]);
     // 두세 옥타브만 보이는 화면에서는 옥타브를 건반이 있는 곳까지만 옮깁니다
     ckb.minBase = picked.high - picked.low <= 36 ? 24 : 12;
     const r = followRange(picked, ckb.base);
@@ -333,6 +334,12 @@ export function bootstrap(): void {
       layout.update(width);
     }
     keyboardEl.classList.toggle('is-dense', layout.whiteW < 21);
+    // 시작 화면의 화살표가 가리킬 도(C) 건반
+    const start = layout.get([60, ...layout.keys.keys()].find((m) => m % 12 === 0 && layout.contains(m)) ?? 60);
+    if (start && !started) {
+      app.parentElement!.style.setProperty('--start-x', `${start.x + start.w / 2}px`);
+      keyboard.hint(start.midi);
+    }
     viz.resize();
   };
   rangeSelect.addEventListener('change', () => {
@@ -351,34 +358,38 @@ export function bootstrap(): void {
 
   /* ───────────── 테마 · 보이스 ───────────── */
   function applyTheme(): void {
-    $('voiceChipGlyph').innerHTML = unitGlyph[voice.race];
-    $('voiceChipName').textContent = voice.name;
-    drawWave();
+    const theme = UNIT_THEMES[voice.id];
+    const root = document.documentElement.style;
+    root.setProperty('--tint', theme.tint);
+    root.setProperty('--key-top', theme.keyTop);
+    root.setProperty('--key-bottom', theme.keyBottom);
+    root.setProperty('--panel-rgb', theme.panel);
+    wallpaper.set(voice.id);
+    $('soundTitle').textContent = voice.nameKo;
   }
 
-  function renderVoiceCards(): void {
-    const wrap = $('voiceCards');
-    wrap.innerHTML = '';
-    for (const id of VOICE_ORDER) {
-      const v = VOICES[id];
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `voice-card${v.id === voice.id ? ' is-active' : ''}${v.available ? '' : ' is-locked'}`;
-      b.setAttribute('aria-pressed', String(v.id === voice.id));
-      b.title = v.available ? `${v.nameKo} 음성` : `${v.nameKo} 음성은 다음 업데이트에서 추가됩니다`;
-      b.innerHTML = `
-        <span class="vc-medal"><span class="vc-glyph">${unitGlyph[v.race]}</span>${v.available ? '' : `<span class="vc-lock">${icons.lock(10)}</span>`}</span>
-        <span class="vc-name">${v.name}</span>
-        <span class="vc-ko">${v.available ? `${v.nameKo} · ${v.raceKo}` : `${v.nameKo} · 준비 중`}</span>`;
-      b.addEventListener('click', () => {
-        if (!v.available) {
-          toast(`${v.nameKo}(${v.name}) 음성은 다음 업데이트에서 추가될 예정입니다.`);
-          return;
-        }
-        if (v.id !== voice.id) void switchVoice(v.id);
-      });
-      wrap.append(b);
-    }
+  /* 유닛 고르기: 가운데 아래에서 바로. 낮은 화면에서는 지금 유닛만 보이고, 누르면 다음 유닛으로 넘어갑니다 */
+  const lowScreen = window.matchMedia('(max-height: 560px)');
+  const units = VOICE_ORDER.filter((id) => VOICES[id].available);
+  const unitButtons = units.map((id, i) => {
+    const v = VOICES[id];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'unit';
+    b.title = `${v.nameKo} (F${i + 1})`;
+    b.innerHTML = `${unitGlyph[v.race]}<span>${v.nameKo}</span>`;
+    b.addEventListener('click', () => pickUnit(id === voice.id && lowScreen.matches ? (i + 1) % units.length : i));
+    $('units').append(b);
+    return b;
+  });
+  function pickUnit(i: number): void {
+    const id = units[i];
+    if (id && id !== voice.id) void switchVoice(id);
+  }
+  function renderUnits(): void {
+    const i = units.indexOf(voice.id);
+    unitButtons.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    $('unitsPill').style.transform = `translateX(${i * 100}%)`;
   }
 
   async function switchVoice(id: VoiceId): Promise<void> {
@@ -386,44 +397,40 @@ export function bootstrap(): void {
     prefs.voice = id;
     persist();
     applyTheme();
-    renderVoiceCards();
+    renderUnits();
     renderSoundKind();
+    renderTracks();
+    drawTimelineMap();
     if (!started) return;
     await reloadVoice('음성을 불러오는 중…');
   }
 
-  /* 음성 종류(죽음 / 명령): VOICE 패널의 ▲▼ 버튼으로 차례로 넘깁니다. 끝에서 넘기면 처음으로 돌아갑니다. */
-  $('soundPrev').innerHTML = icons.caretUp(14);
-  $('soundNext').innerHTML = icons.caretDown(14);
+  /* 음성 종류(죽음 / 명령 / 적중): 유닛에 있는 것만 보여 줍니다 */
+  const kindSeg = $('soundKindSeg');
+  bindRoving(kindSeg);
   function renderSoundKind(): void {
-    const list = voice.sounds;
-    const cur = currentSound();
-    const i = list.indexOf(cur);
-    const kind = SOUND_KINDS[cur.kind];
-    $('soundKindName').textContent = kind.label;
-    $('soundKindPos').textContent = `${i + 1} / ${list.length}`;
-    $('soundKindValue').title = `${voice.nameKo} ${kind.label} 음성 — ${kind.desc}`;
-    const single = list.length < 2;
-    for (const [id, step] of [['soundPrev', -1], ['soundNext', 1]] as const) {
-      const b = $<HTMLButtonElement>(id);
-      b.disabled = single;
-      const next = SOUND_KINDS[list[(i + step + list.length) % list.length].kind];
-      b.title = single ? `${voice.nameKo} 음성은 한 가지입니다` : `${next.label} 음성으로 바꾸기`;
-    }
-    $('soundKind').classList.toggle('is-single', single);
+    const cur = currentSound().kind;
+    kindSeg.innerHTML = voice.sounds
+      .map((s) => `<button type="button" role="radio" data-value="${s.kind}" title="${esc(SOUND_KINDS[s.kind].desc)}">${SOUND_KINDS[s.kind].label}</button>`)
+      .join('');
+    kindSeg.classList.toggle('is-single', voice.sounds.length < 2);
+    markChosen(kindSeg, (b) => b.dataset.value === cur);
   }
-  async function stepSound(step: number): Promise<void> {
-    const list = voice.sounds;
-    if (list.length < 2) return;
-    const next = list[(list.indexOf(currentSound()) + step + list.length) % list.length];
-    prefs.voiceSound = next.kind;
+  async function pickSound(kind: SoundKind): Promise<void> {
+    if (kind === currentSound().kind) return;
+    prefs.voiceSound = kind;
     persist();
-    renderSoundKind();
-    applyTheme();
-    await reloadVoice(`${SOUND_KINDS[next.kind].label} 음성 불러오는 중…`);
+    markChosen(kindSeg, (b) => b.dataset.value === kind);
+    await reloadVoice(`${SOUND_KINDS[kind].label} 음성 불러오는 중…`);
   }
-  $('soundPrev').addEventListener('click', () => void stepSound(-1));
-  $('soundNext').addEventListener('click', () => void stepSound(1));
+  function nextSound(): void {
+    const list = voice.sounds;
+    void pickSound(list[(list.indexOf(currentSound()) + 1) % list.length].kind);
+  }
+  kindSeg.addEventListener('click', (e) => {
+    const kind = (e.target as HTMLElement).closest<HTMLButtonElement>('button')?.dataset.value;
+    if (kind) void pickSound(kind as SoundKind);
+  });
 
   async function reloadVoice(label: string): Promise<void> {
     if (!started) {
@@ -440,25 +447,20 @@ export function bootstrap(): void {
     }
   }
 
-  const drawWave = () => drawWaveform($<HTMLCanvasElement>('waveThumb'), bank?.channels ?? null, THEME.gold, THEME.cyan);
+  const drawWave = () => drawWaveform($<HTMLCanvasElement>('waveThumb'), bank?.channels ?? null);
 
   function setSampleBusy(text: string | null): void {
     $('sampleBusy').classList.toggle('is-on', !!text);
     if (text) $('sampleBusyText').textContent = text;
   }
 
-  function setStatus(state: 'idle' | 'loading' | 'ready' | 'error' | 'render', text: string): void {
-    $('statusPill').dataset.state = state;
-    $('statusText').textContent = text;
-  }
-  const readyStatus = () => setStatus('ready', `준비됨 · ${((engine.ctx?.sampleRate ?? 48000) / 1000).toFixed(1)} kHz`);
+  const setStatus = (text: string) => ($('statusText').textContent = text);
+  const readyStatus = () => setStatus(`준비됨 · ${((engine.ctx?.sampleRate ?? 48000) / 1000).toFixed(1)} kHz`);
 
   function renderSampleInfo(): void {
     if (!bank) return;
     const info = bank.info;
     const src = SOURCE_LABEL[info.source];
-    $('voiceChipSrc').textContent = info.source === 'bundled' && info.sound ? `원본 ${SOUND_KINDS[info.sound].label} 음성` : src;
-    $('voiceChip').classList.toggle('is-synth', info.source === 'synth');
     const pitch =
       info.rootSource === 'detected' && info.pitch
         ? `${formatPitch(info.root)} <em>${Math.round(info.pitch.confidence * 100)}%</em>`
@@ -466,12 +468,9 @@ export function bootstrap(): void {
           ? `${formatPitch(info.root)} <em title="잡음이 많은 음성이라 직접 분석한 값">분석값</em>`
           : `${noteName(Math.round(info.root))} <em>감지 실패</em>`;
     $('sampleMeta').innerHTML = `
-      <div class="sm-name" title="${esc(info.fileName)}">${esc(info.fileName)}</div>
-      <div class="sm-grid">
-        <span>출처</span><b>${src}</b>
-        <span>길이</span><b>${info.duration.toFixed(2)}s</b>
-        <span>기준음</span><b>${pitch}</b>
-      </div>`;
+      <span>출처</span><b title="${esc(info.fileName)}">${src}</b>
+      <span>길이</span><b>${info.duration.toFixed(2)}초</b>
+      <span>기준음</span><b>${pitch}</b>`;
     renderSampleControls();
     drawWave();
   }
@@ -480,7 +479,7 @@ export function bootstrap(): void {
   const editionSeg = $('editionSeg');
   function renderSampleControls(): void {
     const bundled = currentSound().bundled;
-    editionSeg.hidden = !EDITION_ORDER.some((e) => bundled[e]);
+    $('editionRow').hidden = !EDITION_ORDER.some((e) => bundled[e]);
     editionSeg.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
       const e = b.dataset.value as SampleEdition;
       b.hidden = !bundled[e];
@@ -730,22 +729,23 @@ export function bootstrap(): void {
   /** 트랙이 실제로 섞어 쓰는 소리가 있는지 (WAV 내보내기 안내용) */
   const mixedSoundCount = () => new Set([...trackSounds.values()].filter((v) => v !== `${voice.id}:${currentSound().kind}`)).size;
 
-  $('auditionBtn').addEventListener('click', () => {
+  function audition(): void {
     if (!ready() || !bank) return;
     engine.scheduleNote(bank.info.root - S.transpose, 0.9, engine.now + 0.01, bank.info.duration, 'mouse');
-  });
+  }
+  $('auditionBtn').addEventListener('click', audition);
 
-  /* ───────────── 소리 설정 노브 ───────────── */
+  /* ───────────── 소리 설정 ───────────── */
   const update = (partial: Partial<SoundSettings>) => {
     engine.updateSettings(partial);
     persist();
   };
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const signed = (v: number, unit = '') => `${v > 0 ? '+' : ''}${v}${unit}`;
-  const knobs = {
-    transpose: new Knob({ label: 'Transpose', title: '전체 음높이(반음)', min: -24, max: 24, step: 1, value: S.transpose, defaultValue: 0, bipolar: true, format: (v) => signed(v, ' st'), onInput: (v) => update({ transpose: v }) }),
-    release: new Knob({
-      label: 'Release',
+  const sliders = {
+    transpose: new Slider({ label: '음높이', title: '전체 음높이(반음)', min: -24, max: 24, step: 1, value: S.transpose, defaultValue: 0, bipolar: true, format: (v) => signed(v, '반음'), onInput: (v) => update({ transpose: v }) }),
+    release: new Slider({
+      label: '여운',
       title: '건반을 뗀 뒤 소리가 사라지는 시간',
       min: 0.02,
       max: 3,
@@ -756,12 +756,12 @@ export function bootstrap(): void {
       format: (v) => (v < 1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(2)}s`),
       onInput: (v) => update({ release: v }),
     }),
-    tone: new Knob({ label: 'Tone', title: '소리의 밝기: 어둡게 ↔ 밝게', min: -1, max: 1, value: S.tone, defaultValue: 0, bipolar: true, format: (v) => signed(Math.round(v * 100)), onInput: (v) => update({ tone: v }) }),
-    reverb: new Knob({ label: 'Reverb', title: '울림의 양', min: 0, max: 1, value: S.reverb, defaultValue: DEFAULT_SETTINGS.reverb, format: pct, onInput: (v) => update({ reverb: v }) }),
-    room: new Knob({ label: 'Room', title: '울림이 이어지는 시간', min: 0, max: 1, value: S.roomSize, defaultValue: DEFAULT_SETTINGS.roomSize, format: (v) => `${roomDecaySeconds(v).toFixed(1)}s`, onInput: (v) => update({ roomSize: v }) }),
-    width: new Knob({ label: 'Width', title: '소리가 좌우로 퍼지는 정도 (낮은 음 ← → 높은 음)', min: 0, max: 1, value: S.width, defaultValue: DEFAULT_SETTINGS.width, format: pct, onInput: (v) => update({ width: v }) }),
-    volume: new Knob({
-      label: 'Volume',
+    tone: new Slider({ label: '음색', title: '소리의 밝기: 어둡게 ↔ 밝게', min: -1, max: 1, value: S.tone, defaultValue: 0, bipolar: true, format: (v) => signed(Math.round(v * 100)), onInput: (v) => update({ tone: v }) }),
+    reverb: new Slider({ label: '울림', title: '울림의 양', min: 0, max: 1, value: S.reverb, defaultValue: DEFAULT_SETTINGS.reverb, format: pct, onInput: (v) => update({ reverb: v }) }),
+    room: new Slider({ label: '공간', title: '울림이 이어지는 시간', min: 0, max: 1, value: S.roomSize, defaultValue: DEFAULT_SETTINGS.roomSize, format: (v) => `${roomDecaySeconds(v).toFixed(1)}s`, onInput: (v) => update({ roomSize: v }) }),
+    width: new Slider({ label: '폭', title: '소리가 좌우로 퍼지는 정도 (낮은 음 ← → 높은 음)', min: 0, max: 1, value: S.width, defaultValue: DEFAULT_SETTINGS.width, format: pct, onInput: (v) => update({ width: v }) }),
+    volume: new Slider({
+      label: '음량',
       title: '전체 음량',
       min: 0,
       max: 1,
@@ -771,8 +771,9 @@ export function bootstrap(): void {
       onInput: (v) => update({ volume: v }),
     }),
   };
-  $('knobsDyn').append(knobs.transpose.el, knobs.release.el, knobs.tone.el);
-  $('knobsSpace').append(knobs.reverb.el, knobs.room.el, knobs.width.el, knobs.volume.el);
+  // 자주 쓰는 셋만 먼저, 나머지는 「세부 조절」 안에
+  $('slidersMain').append(sliders.reverb.el, sliders.release.el, sliders.volume.el);
+  $('slidersDetail').append(sliders.transpose.el, sliders.tone.el, sliders.room.el, sliders.width.el);
 
   const bindToggle = (id: string, key: 'oneShot' | 'velocityTone') => {
     const el = $<HTMLInputElement>(id);
@@ -801,51 +802,164 @@ export function bootstrap(): void {
     void rebuildBank();
   });
 
-  /* ───────────── 패널 토글 ───────────── */
-  /** 가로로 눕힌 휴대폰처럼 낮은 화면 — 소리 설정과 목록이 같은 자리에 겹쳐 뜨므로 하나씩만 엽니다 */
-  const lowScreen = window.matchMedia('(max-height: 560px)');
-  const applyPanels = () => {
-    app.classList.toggle('rack-collapsed', !prefs.rackOpen);
-    $('rackToggle').classList.toggle('is-active', prefs.rackOpen);
-    for (const id of ['rackToggle', 'voiceChip']) $(id).setAttribute('aria-expanded', String(prefs.rackOpen));
-    drawer.classList.toggle('is-open', prefs.drawerOpen);
-    $('libraryToggle').classList.toggle('is-active', prefs.drawerOpen);
-    $('libraryToggle').setAttribute('aria-expanded', String(prefs.drawerOpen));
-  };
-  const toggleRack = () => {
-    prefs.rackOpen = !prefs.rackOpen;
-    if (prefs.rackOpen && lowScreen.matches) prefs.drawerOpen = false;
-    persist();
-    applyPanels();
-  };
-  $('rackToggle').addEventListener('click', toggleRack);
-  $('voiceChip').addEventListener('click', toggleRack);
-
-  const tabs = drawer.querySelector<HTMLElement>('.tabs')!;
-  bindRoving(tabs);
-  function openDrawer(tab?: 'midi' | 'takes'): void {
-    prefs.drawerOpen = true;
-    if (lowScreen.matches) prefs.rackOpen = false;
-    persist();
-    applyPanels();
-    if (tab) selectTab(tab);
+  /* ───────────── 패널 ─────────────
+   * 넓은 화면에서는 버튼 옆에 뜨고, 세로 휴대폰에서는 아래에서 올라오며 건반이 그 위로 비켜섭니다.
+   * 바깥을 눌러도 닫히지 않으므로 열어 둔 채 연주하며 조절할 수 있습니다. */
+  const PANELS: Record<PanelId, string> = { sound: 'soundToggle', library: 'libraryToggle', more: 'moreToggle' };
+  let openPanel: PanelId | null = null;
+  function showPanel(id: PanelId | null): void {
+    const before = openPanel;
+    // 키보드로 닫았으면 초점을 연 버튼으로 돌려줌
+    if (before && id !== before && $(before).contains(document.activeElement)) $(PANELS[before]).focus({ preventScroll: true });
+    openPanel = id;
+    for (const [p, button] of Object.entries(PANELS)) {
+      const on = p === id;
+      $(p).classList.toggle('is-open', on);
+      $(p).inert = !on;
+      $(button).classList.toggle('is-active', on);
+      $(button).setAttribute('aria-expanded', String(on));
+    }
+    app.classList.toggle('has-panel', !!id);
+    if (id === 'sound' && before !== 'sound') showSoundDetail(false);
+    if (id === 'sound') {
+      drawWave();
+      meter.resize();
+    }
   }
+  const togglePanel = (id: PanelId) => showPanel(openPanel === id ? null : id);
+  for (const [p, button] of Object.entries(PANELS)) $(button).addEventListener('click', () => togglePanel(p as PanelId));
+  app.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => showPanel(null)));
+
+  // 아래에서 올라온 패널은 머리 부분을 끌어내려 닫을 수도 있음
+  const sheet = window.matchMedia('(max-width: 600px) and (min-height: 561px)');
+  app.querySelectorAll<HTMLElement>('.panel').forEach((panel) => {
+    let from = 0;
+    let dy = 0;
+    let dragging = false;
+    panel.addEventListener('pointerdown', (e) => {
+      const t = e.target as HTMLElement;
+      if (!sheet.matches || !t.closest('.grabber, .panel-head') || t.closest('button')) return;
+      dragging = true;
+      from = e.clientY;
+      dy = 0;
+      panel.setPointerCapture(e.pointerId);
+      panel.style.transition = 'none';
+    });
+    panel.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      dy = Math.max(0, e.clientY - from);
+      panel.style.transform = `translateY(${dy}px)`;
+    });
+    const end = () => {
+      if (!dragging) return;
+      dragging = false;
+      panel.style.transition = panel.style.transform = '';
+      if (dy > 80) showPanel(null);
+    };
+    panel.addEventListener('pointerup', end);
+    panel.addEventListener('pointercancel', end);
+  });
+
+  function showSoundDetail(on: boolean): void {
+    $('soundMain').hidden = on;
+    $('soundDetail').hidden = !on;
+    if (on) meter.resize();
+    else drawWave();
+  }
+  $('soundMoreBtn').addEventListener('click', () => showSoundDetail(true));
+  $('soundBackBtn').addEventListener('click', () => showSoundDetail(false));
+
+  const tabs = library.querySelector<HTMLElement>('.tabs')!;
+  bindRoving(tabs);
   function selectTab(tab: 'midi' | 'takes'): void {
     markChosen(tabs, (t) => t.dataset.tab === tab, 'aria-selected');
-    drawer.querySelectorAll<HTMLElement>('.drawer-body').forEach((p) => (p.hidden = p.dataset.pane !== tab));
+    library.querySelectorAll<HTMLElement>('[data-pane]').forEach((p) => (p.hidden = p.dataset.pane !== tab));
   }
-  $('libraryToggle').addEventListener('click', () => {
-    prefs.drawerOpen = !prefs.drawerOpen;
-    if (prefs.drawerOpen && lowScreen.matches) prefs.rackOpen = false;
-    persist();
-    applyPanels();
+  function openLibrary(tab: 'midi' | 'takes'): void {
+    selectTab(tab);
+    showPanel('library');
+  }
+  tabs.querySelectorAll('button').forEach((t) => t.addEventListener('click', () => selectTab(t.dataset.tab as 'midi' | 'takes')));
+
+  /* ───────────── 단축키 · 명령 카드 ───────────── */
+  const COMMANDS: Record<string, () => void> = {
+    Home: () => player.seek(0),
+    KeyF: () => setLoop(!player.loop),
+    F1: () => pickUnit(0),
+    F2: () => pickUnit(1),
+    F3: () => pickUnit(2),
+    F4: nextSound,
+    KeyK: audition,
+    KeyA: () => togglePanel('sound'),
+  };
+  /** 스타크래프트의 명령 카드처럼 5 × 3 칸 */
+  const CARD: [code: string, key: string, label: string][] = [
+    ['Home', 'Home', '처음으로'],
+    ['Enter', 'Enter', '재생'],
+    ['Escape', 'Esc', '소리 끄기'],
+    ['KeyF', 'F', '반복'],
+    ['Space', 'Space', '소리 유지'],
+    ['F1', 'F1', '저글링'],
+    ['F2', 'F2', '질럿'],
+    ['F3', 'F3', '마린'],
+    ['F4', 'F4', '음성 종류'],
+    ['KeyK', 'K', '원음 듣기'],
+    ['ArrowLeft', '←', '옥타브 내림'],
+    ['ArrowRight', '→', '옥타브 올림'],
+    ['ArrowDown', '↓', '약하게'],
+    ['ArrowUp', '↑', '세게'],
+    ['KeyA', 'A', '소리'],
+  ];
+  const command = $('command');
+  $('commandGrid').innerHTML = CARD.map(([code, key, label]) => `<div data-code="${code}"><kbd>${key}</kbd><span>${label}</span></div>`).join('');
+  const showCommand = (on: boolean) => {
+    app.classList.toggle('show-command', on);
+    command.setAttribute('aria-hidden', String(!on));
+  };
+  // Tab 을 짧게 누르면 원래대로 다음 버튼으로 옮겨 가고, 누르고 있으면 카드가 뜹니다
+  let tabTimer = 0;
+  let tabFrom: Element | null = null;
+  const endTab = () => {
+    clearTimeout(tabTimer);
+    tabTimer = 0;
+    showCommand(false);
+  };
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.code !== 'Tab') {
+        command.querySelector(`[data-code="${e.code}"]`)?.classList.add('is-down');
+        return;
+      }
+      if (e.altKey || e.ctrlKey || e.metaKey || !ckb.enabled) return;
+      if (e.repeat) {
+        e.preventDefault();
+        return;
+      }
+      tabFrom = document.activeElement;
+      clearTimeout(tabTimer);
+      tabTimer = window.setTimeout(() => {
+        showCommand(true);
+        const back = tabFrom instanceof HTMLElement && tabFrom !== document.body ? tabFrom : null;
+        if (back) back.focus({ preventScroll: true });
+        else (document.activeElement as HTMLElement | null)?.blur();
+      }, 320);
+    },
+    true,
+  );
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Tab') endTab();
+    command.querySelector(`[data-code="${e.code}"]`)?.classList.remove('is-down');
   });
-  $('drawerClose').addEventListener('click', () => {
-    prefs.drawerOpen = false;
-    persist();
-    applyPanels();
+  window.addEventListener('blur', () => {
+    endTab();
+    command.querySelectorAll('.is-down').forEach((el) => el.classList.remove('is-down'));
   });
-  drawer.querySelectorAll<HTMLElement>('.tab').forEach((t) => t.addEventListener('click', () => selectTab(t.dataset.tab as 'midi' | 'takes')));
+  $('cardBtn').addEventListener('click', () => {
+    showPanel(null);
+    showCommand(true);
+  });
+  command.addEventListener('click', () => showCommand(false));
 
   /* ───────────── MIDI 재생 ───────────── */
   const hideEmpty = () => $('stageEmpty').classList.add('is-hidden');
@@ -854,8 +968,7 @@ export function bootstrap(): void {
     // 트랙 번호는 곡마다 다르므로, 곡을 바꾸면 트랙 소리 배정을 비웁니다
     if (song !== player.song) clearTrackMix();
     player.load(song);
-    $('stageSong').hidden = false;
-    $('stageSongKind').textContent = { file: 'MIDI', demo: 'DEMO', take: 'TAKE' }[song.source];
+    app.classList.add('has-song');
     $('stageSongName').textContent = song.name;
     hideEmpty();
     renderSongCard();
@@ -865,7 +978,7 @@ export function bootstrap(): void {
   function closeSong(): void {
     player.unload();
     clearTrackMix();
-    $('stageSong').hidden = true;
+    app.classList.remove('has-song');
     renderSongCard();
     drawTimelineMap();
   }
@@ -902,7 +1015,8 @@ export function bootstrap(): void {
     try {
       const song = songFromMidi(parseMidi(await file.arrayBuffer()), file.name);
       setSong(song);
-      openDrawer('midi');
+      // 트랙이 여럿이면 바로 고를 수 있게 목록을 엽니다
+      if (song.tracks.length > 1) openLibrary('midi');
       const drums = song.tracks.some((t) => t.isDrum);
       toast(`'${song.name}' · ${song.notes.length.toLocaleString()}음${drums ? ' · 드럼 트랙은 음소거됨' : ''}`, {
         kind: 'success',
@@ -916,15 +1030,10 @@ export function bootstrap(): void {
   function renderSongCard(): void {
     const song = player.song;
     $('songCard').hidden = !song;
-    $('dropzone').classList.toggle('is-compact', !!song);
+    $('trackList').hidden = !song;
     $('trackLabel').hidden = !song;
     renderDemoLinks();
     if (song) {
-      const di = demoIndexOf(song);
-      $('songKind').textContent =
-        di >= 0 && DEMO_SONGS.length > 1
-          ? `데모 곡 ${di + 1}/${DEMO_SONGS.length}`
-          : { file: 'MIDI 파일', demo: '데모 곡', take: '녹음 테이크' }[song.source];
       $('songTitle').textContent = song.name;
       $('songStats').innerHTML = [
         `<span>${formatTime(song.duration)}</span>`,
@@ -947,9 +1056,9 @@ export function bootstrap(): void {
       if (i === current) return;
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'demo-link';
+      b.className = 'row row-icon';
       const label = DEMO_SONGS.length > 1 ? `데모 곡 ${i + 1}` : '데모 곡';
-      b.innerHTML = `${icons.sparkle(14)}<span>${label} · ${esc(d.shortTitle)}</span>`;
+      b.innerHTML = `<span>${icons.play(17)}</span><span>${label} · ${esc(d.shortTitle)}</span>`;
       b.addEventListener('click', () => void openDemo(d));
       wrap.append(b);
     });
@@ -970,6 +1079,7 @@ export function bootstrap(): void {
     const song = player.song;
     if (!song) return;
     const handSplit = isHandSplit(song);
+    const { tint } = UNIT_THEMES[voice.id];
     const mainLabel = `${voice.nameKo} ${SOUND_KINDS[currentSound().kind].label}`;
     for (const t of song.tracks) {
       const muted = player.muted.has(t.index);
@@ -978,7 +1088,7 @@ export function bootstrap(): void {
       const row = document.createElement('div');
       row.dataset.track = String(t.index);
       row.className = `track${muted ? ' is-muted' : ''}${picked ? ' has-sound' : ''}`;
-      const dot = handSplit && !t.isDrum ? `background:linear-gradient(90deg, ${HAND_COLORS.left} 50%, ${HAND_COLORS.right} 50%)` : `background:${t.color}`;
+      const dot = handSplit && !t.isDrum ? `background:linear-gradient(90deg, ${tint} 50%, ${WHITE} 50%)` : `background:${trackColor(t, tint)}`;
       const muteTitle = muted ? '클릭해서 소리 켜기' : '클릭해서 음소거';
       row.innerHTML = `
         <button type="button" class="track-hit" title="${muteTitle}" aria-pressed="${muted}">
@@ -992,7 +1102,7 @@ export function bootstrap(): void {
             ${MIX_SOUNDS.map((m) => `<option value="${m.value}"${picked?.value === m.value ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}
           </select>
         </span>
-        <button type="button" class="track-eye" title="${muteTitle}" aria-label="${muteTitle}">${muted ? icons.eyeOff(15) : icons.eye(15)}</button>`;
+        <button type="button" class="track-eye" title="${muteTitle}" aria-label="${muteTitle}">${muted ? icons.eyeOff(18) : icons.eye(18)}</button>`;
       for (const b of row.querySelectorAll('button')) b.addEventListener('click', () => player.setMuted(t.index, !muted));
       const select = row.querySelector('select')!;
       select.addEventListener('change', () => setTrackSound(t.index, select.value));
@@ -1035,15 +1145,17 @@ export function bootstrap(): void {
     const span = Math.max(12, hi - lo);
     const dur = Math.max(0.001, song.duration);
     const split = isHandSplit(song);
+    const { tint } = UNIT_THEMES[voice.id];
     for (const n of song.notes) {
       if (player.muted.has(n.track)) continue;
       const x = (n.time / dur) * r.width;
-      const y = r.height - 4 - ((n.midi - lo) / span) * (r.height - 8);
-      g.fillStyle = rgba(noteColor(song, n, split), 0.5);
+      const y = r.height - 2 - ((n.midi - lo) / span) * (r.height - 4);
+      g.fillStyle = rgba(noteColor(song, n, tint, split), 0.7);
       g.fillRect(x, y, Math.max(1, (n.duration / dur) * r.width), 1.4);
     }
   }
 
+  const loopSwitch = $<HTMLInputElement>('tpLoop');
   const timeline = $('timeline');
   const tpTime = $('tpTime');
   let lastTimeText = '';
@@ -1060,18 +1172,15 @@ export function bootstrap(): void {
 
   function renderTransport(): void {
     const play = $('tpPlay');
-    play.innerHTML = player.playing ? icons.pause(17) : icons.play(17);
-    play.classList.toggle('is-playing', player.playing);
+    play.innerHTML = player.playing ? icons.pause(24) : icons.play(24);
     play.setAttribute('aria-label', player.playing ? '일시정지' : '재생');
     $('tpDur').textContent = formatTime(player.duration);
     $('speedVal').textContent = `${Math.round(player.speed * 100)}%`;
     $('songTrVal').textContent = signed(player.transpose);
-    $('tpLoop').classList.toggle('is-on', player.loop);
-    $('tpLoop').setAttribute('aria-pressed', String(player.loop));
+    loopSwitch.checked = player.loop;
     timeline.tabIndex = player.song ? 0 : -1;
     timeline.setAttribute('aria-valuemax', String(Math.round(player.duration)));
     showTime(true);
-    $('transport').classList.toggle('has-song', !!player.song);
   }
 
   let lastMuteKey = '';
@@ -1088,12 +1197,14 @@ export function bootstrap(): void {
   $('tpPlay').addEventListener('click', () => togglePlay());
   $('tpStop').addEventListener('click', () => player.stop());
   $('tpStart').addEventListener('click', () => player.seek(0));
-  $('tpLoop').addEventListener('click', () => {
-    player.loop = !player.loop;
-    prefs.loop = player.loop;
+  function setLoop(on: boolean): void {
+    player.loop = on;
+    prefs.loop = on;
     persist();
     renderTransport();
-  });
+    if (openPanel !== 'more') toast(on ? '반복 재생을 켰습니다' : '반복 재생을 껐습니다', { duration: 1600 });
+  }
+  loopSwitch.addEventListener('change', () => setLoop(loopSwitch.checked));
   const stepSpeed = (dir: number) => {
     let i = SPEEDS.findIndex((s) => Math.abs(s - player.speed) < 1e-6);
     if (i < 0) i = SPEEDS.indexOf(1);
@@ -1116,13 +1227,17 @@ export function bootstrap(): void {
   timeline.addEventListener('pointerdown', (e) => {
     if (!player.song) return;
     scrubbing = true;
+    $('scrub').classList.add('is-scrubbing');
     timeline.setPointerCapture(e.pointerId);
     scrub(e);
   });
   timeline.addEventListener('pointermove', (e) => {
     if (scrubbing) scrub(e);
   });
-  const endScrub = () => (scrubbing = false);
+  const endScrub = () => {
+    scrubbing = false;
+    $('scrub').classList.remove('is-scrubbing');
+  };
   timeline.addEventListener('pointerup', endScrub);
   timeline.addEventListener('pointercancel', endScrub);
   // 마우스로 눌렀을 때는 초점을 받지 않아, ← → 가 계속 옥타브를 옮깁니다. Tab 으로 들어오면 ← → 가 재생 위치를 옮깁니다.
@@ -1146,11 +1261,9 @@ export function bootstrap(): void {
   $('octUp').addEventListener('click', () => ckb.shiftOctave(1));
   $('velDown').addEventListener('click', () => ckb.setVelocity(ckb.velocity - 0.05));
   $('velUp').addEventListener('click', () => ckb.setVelocity(ckb.velocity + 0.05));
-  $('pedalInd').addEventListener('click', () => {
-    pedalLatched = !pedalLatched;
+  pedalSwitch.addEventListener('change', () => {
+    pedalLatched = pedalSwitch.checked;
     applySustain();
-    $('pedalInd').classList.toggle('is-latched', pedalLatched);
-    $('pedalInd').setAttribute('aria-pressed', String(pedalLatched));
   });
 
   /* MIDI 열기 */
@@ -1185,8 +1298,8 @@ export function bootstrap(): void {
   function showRecording(on: boolean): void {
     recBtn.classList.toggle('is-recording', on);
     recBtn.setAttribute('aria-pressed', String(on));
-    app.classList.toggle('is-recording', on);
-    $('recTime').textContent = $('recMiniTime').textContent = '0:00';
+    recBtn.setAttribute('aria-label', on ? '녹음 정지' : '녹음');
+    $('recTime').textContent = '0:00';
   }
 
   /** 테이크를 브라우저에 저장합니다. 실패하면 목록에 표시해 두고 false */
@@ -1202,10 +1315,7 @@ export function bootstrap(): void {
   }
 
   async function toggleRecord(): Promise<void> {
-    if (!started) {
-      toast('먼저 「시작하기」를 눌러 주세요.');
-      return;
-    }
+    if (!started) return;
     if (!recorder.recording) {
       recorder.start();
       showRecording(true);
@@ -1219,7 +1329,7 @@ export function bootstrap(): void {
       return;
     }
     takes.unshift(take);
-    openDrawer('takes');
+    openLibrary('takes');
     const action = { label: 'WAV로 내보내기', onClick: () => exportTakeWav(take) };
     if (await storeTake(take)) {
       toast(`${take.name} 저장 · ${formatTime(take.duration)} · ${take.notes.length.toLocaleString()}음`, { kind: 'success', duration: 5000, action });
@@ -1228,7 +1338,6 @@ export function bootstrap(): void {
     }
   }
   recBtn.addEventListener('click', () => void toggleRecord());
-  $('recMini').addEventListener('click', () => void toggleRecord());
 
   // 녹음 중이거나 저장하지 못한 테이크가 있으면, 창을 닫기 전에 브라우저가 한 번 묻습니다
   window.addEventListener('beforeunload', (e) => {
@@ -1243,6 +1352,7 @@ export function bootstrap(): void {
     badge.textContent = String(takes.length);
     badge.hidden = takes.length === 0;
     $('takesEmpty').hidden = takes.length > 0;
+    $('takeList').hidden = !takes.length;
     const list = $('takeList');
     list.innerHTML = '';
     for (const t of takes) {
@@ -1251,17 +1361,16 @@ export function bootstrap(): void {
       row.className = 'take';
       const when = new Date(t.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
       row.innerHTML = `
-        <button class="take-play" type="button" title="재생" aria-label="${esc(t.name)} 재생">${icons.play(13)}</button>
+        <button class="take-play" type="button" title="재생" aria-label="${esc(t.name)} 재생">${icons.play(17)}</button>
         <div class="take-main">
           <div class="take-name">${esc(t.name)}</div>
-          <div class="take-meta">${formatTime(t.duration)} · ${t.notes.length.toLocaleString()}음</div>
-          <div class="take-meta">${when}</div>
+          <div class="take-meta">${formatTime(t.duration)} · ${when}</div>
           ${unsaved ? '<div class="take-warn">저장되지 않음</div>' : ''}
         </div>
         <div class="take-actions">
           <button type="button" class="chip-btn" data-act="wav" title="WAV로 내보내기">WAV</button>
           <button type="button" class="chip-btn" data-act="mid" title="MIDI로 내보내기">MIDI</button>
-          <button type="button" class="icon-btn icon-btn-sm" data-act="del" title="삭제" aria-label="${esc(t.name)} 삭제">${icons.trash(14)}</button>
+          <button type="button" class="chip-btn chip-icon" data-act="del" title="삭제" aria-label="${esc(t.name)} 삭제">${icons.trash(16)}</button>
         </div>`;
       row.querySelector('.take-play')!.addEventListener('click', () => {
         if (!started) return;
@@ -1314,7 +1423,7 @@ export function bootstrap(): void {
   ): void {
     const b = bank;
     if (!started || !b) {
-      toast('소리가 아직 준비되지 않았습니다. 「시작하기」를 눌러 주세요.');
+      toast('소리가 아직 준비되지 않았습니다. 잠시 뒤에 다시 눌러 주세요.');
       return;
     }
     const mixedCount = mix?.banks.size ? mixedSoundCount() : 0;
@@ -1370,7 +1479,7 @@ export function bootstrap(): void {
             const status = prog.querySelector<HTMLElement>('.export-status')!;
             prog.hidden = false;
             modal.setBusy(true);
-            setStatus('render', '내보내는 중');
+            setStatus('내보내는 중');
             try {
               const { wav } = await renderToWav(notes, b, { ...engine.settings }, {
                 sampleRate: b.sampleRate,
@@ -1412,8 +1521,8 @@ export function bootstrap(): void {
               <li><b>마우스·터치</b> — 건반 아래쪽을 누를수록 세게 울립니다. 누른 채 옆으로 끌면 이어서 연주됩니다</li>
               <li><b>컴퓨터 키보드</b> — <kbd>Z</kbd>~<kbd>/</kbd> 낮은 음, <kbd>Q</kbd>~<kbd>]</kbd> 높은 음</li>
               <li><kbd>←</kbd> <kbd>→</kbd> 옥타브 · <kbd>↑</kbd> <kbd>↓</kbd> 세기</li>
-              <li><kbd>Space</kbd> 누르는 동안 소리 유지 · 화면의 <b>SUS</b>를 누르면 고정</li>
-              <li><kbd>Esc</kbd> 모든 소리 끄기</li>
+              <li><kbd>Space</kbd> 누르는 동안 소리 유지 · 「더 보기」의 <b>소리 유지 페달</b>을 켜면 고정</li>
+              <li><kbd>Tab</kbd>을 누르고 있으면 모든 단축키와 건반의 글자 키가 보입니다 · <kbd>Esc</kbd> 모든 소리 끄기</li>
               <li><b>전자피아노</b> — USB로 연결하면 저절로 알아봅니다. 처음 한 번 MIDI 장치 사용을 허용해 주세요 (Chrome·Edge)</li>
             </ul>
           </section>
@@ -1421,7 +1530,8 @@ export function bootstrap(): void {
             <h3>${icons.midi(16)} 곡 재생</h3>
             <ul>
               <li><b>MIDI 파일</b>(.mid)을 화면에 끌어다 놓으면 열립니다</li>
-              <li><kbd>Enter</kbd> 재생 / 일시정지 · 재생 막대를 누르거나 끌어서 위치 이동</li>
+              <li><kbd>Enter</kbd> 재생 / 일시정지 · 시간 아래 막대를 누르거나 끌어서 위치 이동</li>
+              <li>빠르기, 키, 반복은 <b>더 보기</b>(…)에 있습니다</li>
               <li><b>트랙 이름</b>을 누르면 그 트랙을 끄고 켭니다. 드럼은 처음에 꺼져 있습니다</li>
               <li><b>트랙마다 유닛 소리</b>를 따로 골라 섞을 수 있습니다</li>
               <li><b>음량 막대</b>를 끌어 트랙의 크기를 맞춥니다. 두 번 누르면 원래 크기로 돌아갑니다</li>
@@ -1430,7 +1540,7 @@ export function bootstrap(): void {
           <section>
             <h3>${icons.mic(16)} 녹음</h3>
             <ul>
-              <li><b>REC</b>를 누르고 연주한 뒤 다시 누르면 저장됩니다. 재생 중인 곡도 함께 녹음됩니다</li>
+              <li>빨간 <b>녹음 버튼</b>을 누르고 연주한 뒤 다시 누르면 저장됩니다. 재생 중인 곡도 함께 녹음됩니다</li>
               <li>소리 파일 <b>WAV</b>나 악보 형식 <b>MIDI</b>로 내보낼 수 있습니다</li>
               <li>녹음한 뒤에 유닛 음성이나 소리 설정을 바꿔도, 바꾼 소리로 다시 듣고 내보낼 수 있습니다</li>
             </ul>
@@ -1438,10 +1548,10 @@ export function bootstrap(): void {
           <section>
             <h3>${icons.sliders(16)} 소리 설정</h3>
             <ul>
-              <li><b>VOICE</b> — 유닛을 고르고 <b>▲ ▼</b>로 음성 종류를 바꿉니다: 죽음 · 명령 · 적중</li>
-              <li><b>PITCH</b> — Hybrid는 음높이에 따라 길이가 조금씩 달라지고, Natural은 원본 길이를 지킵니다</li>
-              <li><b>SAMPLE</b> — 리마스터는 깨끗한 음질, 1998은 원작의 거친 음질입니다</li>
-              <li><b>노브</b> — 위아래로 끌어 조절하고, 두 번 누르면 기본값으로 돌아갑니다</li>
+              <li><b>유닛</b> — 화면 아래에서 고릅니다. 배경과 강조색도 함께 바뀝니다</li>
+              <li><b>음성</b> — 유닛에 따라 죽음 · 명령 · 적중 가운데 고릅니다</li>
+              <li><b>원본</b> — 리마스터는 깨끗한 음질, 1998은 원작의 거친 음질입니다</li>
+              <li><b>슬라이더</b> — 두 번 누르면 기본값으로 돌아갑니다. 음높이, 음색, 공간은 <b>세부 조절</b>에 있습니다</li>
             </ul>
           </section>
         </div>
@@ -1481,16 +1591,21 @@ export function bootstrap(): void {
     else toast('지원하지 않는 파일입니다. .mid 파일을 놓아 주세요.', { kind: 'error' });
   });
 
-  /* ───────────── 시작 화면 ───────────── */
+  /* ───────────── 시작 화면 ─────────────
+   * 브라우저는 사용자가 한 번 누른 뒤에야 소리를 내므로, 건반이든 빈 곳이든 어디를 눌러도 시작합니다. */
+  const splash = $('splash');
   const startBtn = $<HTMLButtonElement>('startBtn');
-  // 「시작하기」 버튼 소리: 스타크래프트 메뉴의 배틀넷 화면 버튼 소리(리마스터). 페이지를 열 때 미리 받아 둡니다.
+  // 시작할 때 울리는 소리: 스타크래프트 메뉴의 배틀넷 화면 버튼 소리(리마스터). 페이지를 열 때 미리 받아 둡니다.
   // 오디오 엔진을 켜기 전에 울려야 하므로 Web Audio 대신 <audio> 로 재생하고, 파일이 없으면 조용히 넘어갑니다.
   const startClick = new Audio(`${import.meta.env.BASE_URL}samples/menu-click.wav`);
   startClick.preload = 'auto';
   startClick.volume = OUTPUT_TRIM;
-  startBtn.addEventListener('click', async () => {
+  let starting = false;
+  async function start(): Promise<void> {
+    if (starting || started) return;
+    starting = true;
     startClick.play().catch(() => {});
-    startBtn.disabled = true;
+    splash.classList.add('is-loading');
     $('splashProgress').hidden = false;
     const bar = $('splashBar');
     const status = $('splashStatus');
@@ -1502,29 +1617,31 @@ export function bootstrap(): void {
       progress(0.02, '오디오 시작 중…');
       await engine.start();
       meter.setAnalysers(engine.analysers);
-      setStatus('loading', '소리 준비 중');
+      setStatus('소리 준비 중');
       await loadVoice(progress);
       started = true;
+      keyboard.hint(null);
       guardInput();
-      // 상단 바가 있다는 것을 알 수 있게 잠깐 보여 준 뒤 숨깁니다
-      topbar.classList.add('is-intro');
-      setTimeout(() => topbar.classList.remove('is-intro'), 3200);
       progress(1, '준비 완료');
       void listenDevices();
-      const splash = $('splash');
       splash.classList.add('is-leaving');
       setTimeout(() => splash.remove(), 700);
       if (bank?.info.source === 'synth') {
-        setTimeout(
-          () =>
-            toast('원본 음성 파일을 찾지 못해 내장 합성음으로 연주합니다.', { kind: 'error', duration: 8000 }),
-          900,
-        );
+        setTimeout(() => toast('원본 음성 파일을 찾지 못해 내장 합성음으로 연주합니다.', { kind: 'error', duration: 8000 }), 900);
       }
     } catch (err) {
-      progress(0, `시작하지 못했습니다: ${errMsg(err)}`);
-      setStatus('error', '오류');
-      startBtn.disabled = false;
+      progress(0, `시작하지 못했습니다. 다시 눌러 주세요: ${errMsg(err)}`);
+      setStatus('오류');
+      starting = false;
+    }
+  }
+  splash.addEventListener('click', () => void start());
+  window.addEventListener('keydown', (e) => {
+    if (started || e.ctrlKey || e.metaKey || e.altKey || isModalOpen()) return;
+    // Enter · Space 는 초점이 있는 시작 버튼이 스스로 누름
+    if (ComputerKeyboard.plays(e.code) || ((e.code === 'Enter' || e.code === 'Space') && document.activeElement !== startBtn)) {
+      e.preventDefault();
+      void start();
     }
   });
 
@@ -1532,23 +1649,22 @@ export function bootstrap(): void {
   const fill = $('timelineFill');
   const thumb = $('timelineThumb');
   const recTime = $('recTime');
-  const recMiniTime = $('recMiniTime');
   const loop = (ts: number) => {
     requestAnimationFrame(loop);
-    viz.render(ts);
-    meter.draw(ts / 1000);
+    viz.render();
+    if (openPanel === 'sound') meter.draw(ts / 1000);
     const dur = player.duration;
     const t = clamp(player.currentTime(), 0, dur);
     showTime();
     const u = dur > 0 ? t / dur : 0;
     fill.style.transform = `scaleX(${u})`;
     thumb.style.left = `${u * 100}%`;
-    if (recorder.recording) recTime.textContent = recMiniTime.textContent = formatTime(recorder.elapsed);
+    if (recorder.recording) recTime.textContent = formatTime(recorder.elapsed);
   };
 
   /* ───────────── 초기 렌더 ───────────── */
   applyTheme();
-  renderVoiceCards();
+  renderUnits();
   renderSoundKind();
   renderSeg();
   renderKbInfo();
@@ -1556,9 +1672,8 @@ export function bootstrap(): void {
   renderSongCard();
   renderTakes();
   selectTab('midi');
-  applyPanels();
+  showPanel(null);
   applyRange(true);
-  setStatus('idle', '오디오 대기');
   loadTakes().then(
     (list) => {
       takes = [...takes, ...list];
@@ -1567,7 +1682,7 @@ export function bootstrap(): void {
     (err) => toast(`저장된 녹음을 불러오지 못했습니다: ${errMsg(err)}`, { kind: 'error' }),
   );
   requestAnimationFrame(loop);
-  startBtn.focus();
+  startBtn.focus({ preventScroll: true });
 
   // 개발 모드 전용 디버그 핸들 (프로덕션 빌드에서는 제거됨)
   if (import.meta.env.DEV) {

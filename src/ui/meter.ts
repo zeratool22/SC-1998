@@ -1,6 +1,4 @@
-import { THEME } from './theme';
-
-/** 상단 스테레오 출력 레벨 미터 (피크 + 피크 홀드). 가는 두 줄 · 청록 → 금빛, 넘치면 장밋빛 */
+/** 스테레오 출력 레벨 미터 (피크 + 피크 홀드). 가는 두 줄, 넘치기 직전에는 붉은색 */
 export class LevelMeter {
   private readonly ctx: CanvasRenderingContext2D;
   private analysers: [AnalyserNode, AnalyserNode] | null = null;
@@ -50,17 +48,16 @@ export class LevelMeter {
         this.hold[ch] = Math.max(norm, this.hold[ch] - 0.02);
       }
       const y = top + ch * (barH + gap);
-      ctx.fillStyle = 'rgba(179,188,214,0.16)';
+      ctx.fillStyle = 'rgba(255,255,255,0.2)';
       ctx.fillRect(0, y, w, barH);
       const grad = ctx.createLinearGradient(0, 0, w, 0);
-      grad.addColorStop(0, THEME.cyan);
-      grad.addColorStop(0.62, THEME.gold);
-      grad.addColorStop(0.88, THEME.goldLight);
-      grad.addColorStop(1, THEME.rose);
+      grad.addColorStop(0, '#FFFFFF');
+      grad.addColorStop(0.9, '#FFFFFF');
+      grad.addColorStop(1, '#FF6A60');
       ctx.fillStyle = grad;
       ctx.fillRect(0, y, Math.max(0, w * this.level[ch]), barH);
       if (this.hold[ch] > 0.01) {
-        ctx.fillStyle = this.hold[ch] > 0.97 ? THEME.rose : THEME.ivory;
+        ctx.fillStyle = this.hold[ch] > 0.97 ? '#FF6A60' : '#FFFFFF';
         ctx.fillRect(Math.min(w - 2, w * this.hold[ch]), y - 1, 2, barH + 2);
       }
     }
