@@ -9,7 +9,7 @@
 
 - 게임 폴더는 읽기만 합니다. 설치본을 바꾸지 않습니다.
 - 음성 종류: death(죽음) → <unit>.wav, yes(명령을 받았을 때의 대답) → <unit>-yes.wav,
-  hit(공격이 맞을 때의 타격음) → <unit>-hit.wav.
+  hit(공격이 맞을 때의 타격음) → <unit>-hit.wav, attack(공격할 때의 소리) → <unit>-attack.wav.
 - 종류마다 두 판을 만듭니다: 리마스터(44.1 kHz)와 오리지널(파일 이름 끝에 -1998, 22.05 kHz).
 - --ui: 화면 효과음(시작하기 버튼 소리)을 리마스터 판으로만 꺼냅니다.
 - 표준 라이브러리만 씁니다 (Python 3.9+).
@@ -29,10 +29,10 @@ UNITS = {
     'zergling': {'death': 'sound/zerg/zergling/zzedth00.wav', 'yes': 'sound/zerg/zergling/zzeyes02.wav'},
     # hit: 질럿의 사이오닉 칼날이 상대에게 맞을 때의 타격음
     'zealot': {'death': 'sound/protoss/zealot/pzedth00.wav', 'hit': 'sound/protoss/zealot/pzehit00.wav'},
-    # 죽음 음성 두 가지(tmadth00·01) 중 첫 번째
-    'marine': {'death': 'sound/terran/marine/tmadth00.wav'},
+    # death: 죽음 음성 두 가지(tmadth00·01) 중 첫 번째, attack: 가우스 소총을 쏘는 소리
+    'marine': {'death': 'sound/terran/marine/tmadth00.wav', 'attack': 'sound/bullet/tmafir00.wav'},
 }
-SOUND_SUFFIX = {'death': '', 'yes': '-yes', 'hit': '-hit'}
+SOUND_SUFFIX = {'death': '', 'yes': '-yes', 'hit': '-hit', 'attack': '-attack'}
 # 화면 효과음 → 게임 데이터 안의 경로 (리마스터 판만). menu-click: 배틀넷 화면에서 버튼을 누를 때의 소리
 UI_SOUNDS = {'menu-click': 'sound/glue/bnetclick.wav'}
 EDITIONS = {'': '', '-1998': 'SD/'}  # 파일 접미사 → root 경로 접두사

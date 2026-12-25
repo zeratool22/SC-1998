@@ -8,8 +8,8 @@ export type VoiceId = 'zergling' | 'zealot' | 'marine';
 /** 같은 원본 음성의 두 판 */
 export type SampleEdition = 'remastered' | 'classic';
 
-/** 유닛 음성 종류: 죽을 때의 단말마 / 명령을 내렸을 때의 대답 / 공격이 맞을 때 나는 소리 */
-export type SoundKind = 'death' | 'yes' | 'hit';
+/** 유닛 음성 종류: 죽을 때의 단말마 / 명령을 내렸을 때의 대답 / 공격이 맞을 때 나는 소리 / 공격할 때 나는 소리 */
+export type SoundKind = 'death' | 'yes' | 'hit' | 'attack';
 
 export interface SoundKindDef {
   /** 짧은 이름 (VOICE 패널의 ▲▼ 버튼 사이·상단 칩) */
@@ -22,6 +22,7 @@ export const SOUND_KINDS: Record<SoundKind, SoundKindDef> = {
   death: { label: '죽음', desc: '유닛이 죽을 때 내는 단말마' },
   yes: { label: '명령', desc: '유닛에게 이동·공격을 명령할 때 나오는 대답' },
   hit: { label: '적중', desc: '유닛의 공격이 상대에게 맞을 때 나는 소리' },
+  attack: { label: '공격', desc: '유닛이 공격할 때 나는 소리' },
 };
 
 export const EDITIONS: Record<SampleEdition, { label: string; title: string }> = {
@@ -143,6 +144,16 @@ export const VOICES: Record<VoiceId, VoiceDef> = {
           classic: { file: 'samples/marine-1998.wav', root: 65.25 },
         },
         originalHint: 'sound/terran/marine/tmadth00.wav',
+      },
+      {
+        kind: 'attack',
+        // 가우스 소총을 쏘는 1.23초 연사로, 79 ms 묶음(세 발)이 되풀이됨. 자동 감지는 실패함. 가장 강한 봉우리는 50.5 Hz 지만
+        // 작은 스피커에서 들리지 않으므로, 귀에 가장 잘 들리는 342 Hz(E4 +60¢)의 울림에 맞춰 그 한 옥타브 아래를 기준음으로 씀(두 판 동일).
+        bundled: {
+          remastered: { file: 'samples/marine-attack.wav', root: 52.6 },
+          classic: { file: 'samples/marine-attack-1998.wav', root: 52.6 },
+        },
+        originalHint: 'sound/bullet/tmafir00.wav',
       },
     ],
     defaultRoot: 65,

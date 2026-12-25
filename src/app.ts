@@ -45,7 +45,7 @@ interface Prefs {
   kbBase: number;
   kbVelocity: number;
   voice: VoiceId;
-  /** 음성 종류: 죽음 / 명령 (유닛에 없는 종류면 그 유닛의 기본 음성) */
+  /** 음성 종류: 죽음 / 명령 / 적중 / 공격 (유닛에 없는 종류면 그 유닛의 기본 음성) */
   voiceSound: SoundKind;
   /** 원본 음성 판: 리마스터 / 1998 */
   edition: SampleEdition;
@@ -405,7 +405,7 @@ export function bootstrap(): void {
     await reloadVoice('음성을 불러오는 중…');
   }
 
-  /* 음성 종류(죽음 / 명령 / 적중): 유닛에 있는 것만 보여 줍니다 */
+  /* 음성 종류(죽음 / 명령 / 적중 / 공격): 유닛에 있는 것만 보여 줍니다 */
   const kindSeg = $('soundKindSeg');
   bindRoving(kindSeg);
   function renderSoundKind(): void {
@@ -1549,7 +1549,7 @@ export function bootstrap(): void {
             <h3>${icons.sliders(16)} 소리 설정</h3>
             <ul>
               <li><b>유닛</b> — 화면 아래에서 고릅니다. 배경과 강조색도 함께 바뀝니다</li>
-              <li><b>음성</b> — 유닛에 따라 죽음 · 명령 · 적중 가운데 고릅니다</li>
+              <li><b>음성</b> — 유닛에 따라 죽음 · 명령 · 적중 · 공격 가운데 고릅니다</li>
               <li><b>원본</b> — 리마스터는 깨끗한 음질, 1998은 원작의 거친 음질입니다</li>
               <li><b>슬라이더</b> — 두 번 누르면 기본값으로 돌아갑니다. 음높이, 음색, 공간은 <b>세부 조절</b>에 있습니다</li>
             </ul>
